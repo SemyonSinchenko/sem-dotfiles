@@ -1,0 +1,49 @@
+# .gitleaks.toml — gitleaks rules for sysconfig (gitleaks-bin, sem/packages/binaries.scm).
+#
+# Built-in gitleaks rules + our own: the secret registry holds only
+# metadata, and the values live only in KeePassXC (secrets/README.md).
+# Run via .pre-commit-config.yaml (commit, push, worktree).
+#
+# Weakening the rules (allowlist, removing a rule) is a reason for the human
+# to read the change by eye: sysconfig-check.sh flags this file.
+# To exempt a single finding, put its Fingerprint into .gitleaksignore
+# with a "why" comment instead of editing the allowlist.
+
+title = "sysconfig"
+
+[extend]
+useDefault = true
+
+# --- Secret registry: metadata only ---------------------------------------
+
+[[rules]]
+id = "sem-registry-value"
+description = "Looks like a secret value in the registry: a long string without spaces, dots or slashes"
+path = '''^secrets/registry\.sexp$'''
+regex = '''"([A-Za-z0-9+=_-]{20,})"'''
+secretGroup = 1
+
+  [[rules.allowlists]]
+  description = "OpenPGP fingerprint (:fingerprint) — public"
+  regexes = ['''^[0-9A-F]{40}$''']
+
+[[rules]]
+id = "sem-registry-value-key"
+description = "A form key that is not in the registry schema and holds a value"
+path = '''^secrets/registry\.sexp$'''
+regex = '''(?im)^\s*\(?\s*:(value|password|passphrase|token|secret|api-key|private-key)\s+\S'''
+
+# --- Literal secret assignment ----------------------------------------------
+# The built-in generic-api-key requires high entropy and misses
+# "human" passwords.  Secrets are handed out per process by wrappers
+# (secret-tool lookup), so a literal after NAME= (or YAML "NAME: …") is
+# always a mistake.  The separator stays within one line: org tags
+# (`KEY :secret:env:`) and Lisp keywords (`KEY\n  :kind`) don't match.
+
+[[rules]]
+id = "sem-secret-assignment"
+description = "Literal value assigned to a variable with a secret-like name (…_KEY, …TOKEN, …SECRET, …PASSWORD, …_PASS)"
+regex = '''\b[A-Z][A-Z0-9_]*(?:_KEY|TOKEN|SECRET|PASSWORD|_PASS|_PASSWD)(?:[ \t]*=[ \t]*|:[ \t]+)["']?([^\s"'`$({<\[\\]{8,})'''
+secretGroup = 1
+keywords = ["key", "token", "secret", "password", "pass"]
+

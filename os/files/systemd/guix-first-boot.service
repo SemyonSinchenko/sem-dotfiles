@@ -1,0 +1,20 @@
+# sysconfig: one-time install of the Guix store into /var (survives
+# rpm-ostree upgrade/rollback: /var is shared between deployments).
+[Unit]
+Description=Install GNU Guix store into /var (first boot, sysconfig)
+Wants=network-online.target
+After=network-online.target gnu.mount systemd-sysusers.service
+# no Requires=gnu.mount: on first boot /var/gnu doesn't exist yet, so
+# gnu.mount is skipped by its condition; the script creates /var/gnu and
+# starts gnu.mount itself.
+Before=guix-daemon.service gnu-store.mount
+ConditionPathExists=!/var/guix/profiles/per-user/root/current-guix/bin/guix
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/guix-first-boot
+TimeoutStartSec=30min
+
+[Install]
+WantedBy=multi-user.target

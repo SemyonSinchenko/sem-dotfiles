@@ -1,0 +1,3 @@
+#!/bin/sh
+# gh stub: logs its calls.
+echo "gh $*" >> "$SEM_SECRETS_TEST_LOG"

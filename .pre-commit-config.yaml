@@ -1,0 +1,150 @@
+# .pre-commit-config.yaml — checks before commit and push: secrets, and the
+# Guix checks of bin/sysconfig-check.sh (build, lint, smoke test, ERT, flags).
+#
+# Nothing is downloaded: only repo: local and languages system / fail /
+# script.  gitleaks and pre-commit come from guix home (gitleaks-bin in
+# sem/packages/binaries.scm, pre-commit from Guix; home/home.scm); Guix runs
+# through the pin in channels.scm.  Each Guix hook runs only when a staged
+# file concerns it; with a warm store all of them together take ~35 s.
+# Without Guix on the machine: SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,guile-lint
+#
+# Stages:
+#   pre-commit — what goes into the commit (staged), on the host at `git commit`;
+#   pre-push   — the whole history of the branch being pushed (catches
+#                commits made with --no-verify);
+#   manual     — the worktree without committing (agent in a container where
+#                .git is read-only): `bin/sysconfig-check.sh` with no arguments.
+#
+# Install on the host (once): `pre-commit install` — installs both pre-commit
+# and pre-push (default_install_hook_types); then make the hook independent
+# of the python path (README.md, "Restore from scratch", the pre-commit step).
+#
+# This is code that runs on the host at commit time, and `guix home build`
+# evaluates the repo's Scheme as you (as `guix home reconfigure` does).
+# Changes to the hook files are flagged loudly (hook sysconfig-flags):
+# read them by eye before committing.
+
+minimum_pre_commit_version: "3.2.0"
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit, manual]
+
+repos:
+  - repo: local
+    hooks:
+      # --- gitleaks: contents --------------------------------------------
+      - id: gitleaks
+        name: gitleaks (staged)
+        entry: gitleaks git --pre-commit --staged --redact --no-banner --verbose --config .gitleaks.toml
+        language: system
+        pass_filenames: false
+        stages: [pre-commit]
+
+      # History of what is being pushed (pre-push: PRE_COMMIT_TO_REF), else HEAD.
+      # Without --log-opts gitleaks scans all refs, including local archive
+      # branches that are never pushed anywhere.
+      - id: gitleaks-history
+        name: gitleaks (history of the pushed branch)
+        entry: >-
+          bash -c 'ref=${PRE_COMMIT_TO_REF:-HEAD};
+          git rev-parse -q --verify "$ref^{commit}" >/dev/null || exit 0;
+          exec gitleaks git --redact --no-banner --config .gitleaks.toml --log-opts="$ref"'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push, manual]
+
+      - id: gitleaks-worktree
+        name: gitleaks (worktree)
+        entry: bin/gitleaks-worktree.sh
+        language: script
+        require_serial: true
+        stages: [manual]
+
+      # --- file names that don't belong in the repository ----------------
+      # Duplicates .gitignore on purpose: catches `git add -f`.
+      - id: forbidden-files
+        name: files with secrets or agent state
+        language: fail
+        entry: |
+          This file doesn't belong in the repository: a secret, a key, agent state
+          or memory, or an editor backup. Values go to KeePassXC (secrets/README.md).
+          If this is a false positive, fix the regex in .pre-commit-config.yaml.
+        files: |
+          (?x)(
+              (^|/)\.env(\.(?!example$)[^/]+)?$
+            | (^|/)\.envrc$
+            | \.(kdbx|kdb|keyx|pem|key|p12|pfx|jks|keystore|keytab|ppk|age|gpg|pgp|ovpn)$
+            | (^|/)id_(rsa|dsa|ecdsa|ed25519)[^/]*(?<!\.pub)$
+            | (^|/)(\.netrc|\.pgpass|\.git-credentials|\.npmrc|\.pypirc|rclone\.conf)$
+            | (^|/)(credentials|credentials\.json|secring\.[^/]+)$
+            | ^secrets/ssh/[^/]*(?<!\.pub)$
+            | ^\.[^/]+-container/
+            | ^\.agent-shell/
+            | ^\.agents/
+            | ~$ | (^|/)\#[^/]*\#$ | (^|/)\.\#
+          )
+
+      # --- size ---------------------------------------------------------
+      # Binaries, tarballs (AppImage, RPM) and logs belong in the store,
+      # os/local-rpms/ or .agents/memory/, not in git.
+      - id: large-files
+        name: files larger than 1 MB
+        language: system
+        entry: >-
+          bash -c 'rc=0; for f; do [ -f "$f" ] || continue;
+          s=$(stat -c %s -- "$f"); if [ "$s" -gt 1048576 ]; then
+          echo "$f: $((s / 1024)) KB > 1024 KB"; rc=1; fi; done; exit $rc' --
+
+      # --- Guix checks (bin/sysconfig-check.sh STEP) -----------------------
+      - id: guix-home-build
+        name: guix home build
+        entry: bin/sysconfig-check.sh build
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|home/|sem/|agents/|secrets/registry\.sexp|dotfiles/|dconf/|flatpak/)
+
+      - id: guix-lint
+        name: guix lint (sem channel)
+        entry: bin/sysconfig-check.sh lint
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|sem/(packages|build)/)
+
+      - id: guix-home-container
+        name: guix home container (smoke test)
+        entry: bin/sysconfig-check.sh container
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|home/|sem/|agents/|secrets/registry\.sexp|dotfiles/|dconf/|flatpak/)
+
+      - id: ert-sem-secrets
+        name: ERT sem-secrets.el
+        entry: bin/sysconfig-check.sh ert
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|sem/packages/aux-files/emacs/|tests/sem-secrets/)
+
+      # bin/sem-kdbx-check: its tests, and its reader over the registry.
+      - id: kdbx-check
+        name: sem-kdbx-check (tests, registry reader)
+        entry: bin/sysconfig-check.sh kdbx
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|bin/sem-kdbx-check|tests/kdbx-check/|secrets/(registry\.sexp|value-hashes\.tsv))$
+
+      # Guile linter over the staged modules; a change to its config, runner
+      # or recipe, or to the pin, checks every module.
+      - id: guile-lint
+        name: gulie (Guile linter)
+        entry: bin/sysconfig-check.sh gulie
+        language: script
+        require_serial: true
+        files: ^((sem|home|agents)/.*\.scm|\.gulie\.sexp|bin/gulie-run|channels\.scm)$
+
+      # Never fails (unless SEM_CHECK_STRICT=1): prints what to read by eye.
+      - id: sysconfig-flags
+        name: LOUD flags (read before committing)
+        entry: bin/sysconfig-check.sh flags
+        language: script
+        require_serial: true
+        verbose: true

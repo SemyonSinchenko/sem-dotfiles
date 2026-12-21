@@ -1,0 +1,3 @@
+trafilatura
+# trafilatura imports urllib3.contrib.socks and warns without it
+pysocks

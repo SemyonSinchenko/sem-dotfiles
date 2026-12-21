@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["pykeepass>=4.1"]
+# ///
+"""sem-kdbx-check: compare the KeePassXC database with the secrets registry.
+
+  sem-kdbx-check list                 entries the database must have
+  sem-kdbx-check check [DB]           what is missing, what does not match
+
+The registry (secrets/registry.sexp) is parsed as data by a small reader
+here; it is never evaluated.  Expected values are secrets/value-hashes.tsv:
+length and the first 12 hex digits of the sha256 of each env value.
+
+Values never leave this process.  For an env entry the tool prints only the
+same length/sha256 prefix that value-hashes.tsv holds (to add a missing
+line or to see that a value changed); for SSH, GPG and file entries, the
+names of the attachments.
+
+After `guix home reconfigure' it is on PATH as sem-kdbx-check (package
+sem-kdbx-check).  Without Guix:
+  uv run --script bin/sem-kdbx-check check
+The registry is looked up in $SEM_SYSCONFIG, the checkout the script is
+in, or ~/sysconfig.
+
+The database password is read from the terminal (or SEM_KDBX_PASSWORD_FD,
+a file descriptor, for tests); a key file is given with --keyfile.
+"""
+
+import argparse
+import csv
+import getpass
+import hashlib
+import os
+import sys
+from pathlib import Path
+
+
+def find_repo():
+    """$SEM_SYSCONFIG, the checkout this script is in, or ~/sysconfig (the
+    Guix package installs it outside the repository)."""
+    if os.environ.get("SEM_SYSCONFIG"):
+        return Path(os.environ["SEM_SYSCONFIG"])
+    here = Path(__file__).resolve().parent.parent
+    if (here / "secrets" / "registry.sexp").is_file():
+        return here
+    return Path.home() / "sysconfig"
+
+
+REPO = find_repo()
+DEFAULT_DB = Path.home() / "Nextcloud" / "sem.kdbx"
+
+# Statuses whose entries must exist; for the others a missing entry is
+# expected sooner or later (revoked, quarantined, undecided).
+REQUIRED = {"live", "alias"}
+
+
+# ---------------------------------------------------------------- registry
+
+class Symbol(str):
+    """A symbol of the registry (as opposed to a string)."""
+
+
+OPEN, CLOSE = object(), object()
+
+
+def tokenize(text):
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c in " \t\r\n":
+            i += 1
+        elif c == ";":
+            while i < n and text[i] != "\n":
+                i += 1
+        elif c in "()":
+            yield OPEN if c == "(" else CLOSE
+            i += 1
+        elif c == '"':
+            i += 1
+            out = []
+            while True:
+                if i >= n:
+                    raise ValueError("unterminated string")
+                c = text[i]
+                if c == "\\":
+                    i += 1
+                    out.append({"n": "\n", "t": "\t"}.get(text[i], text[i]))
+                elif c == '"':
+                    break
+                else:
+                    out.append(c)
+                i += 1
+            i += 1
+            yield "".join(out)
+        else:
+            j = i
+            while j < n and text[j] not in " \t\r\n()\";":
+                j += 1
+            atom = text[i:j]
+            if atom.startswith(("'", "`", ",", "#")):
+                raise ValueError(f"unsupported syntax: {atom!r}")
+            yield Symbol(atom)
+            i = j
+
+
+def read_forms(text):
+    stack, forms = [], []
+    for tok in tokenize(text):
+        if tok is OPEN:
+            stack.append([])
+        elif tok is CLOSE:
+            if not stack:
+                raise ValueError("unbalanced )")
+            done = stack.pop()
+            (stack[-1] if stack else forms).append(done)
+        else:
+            if isinstance(tok, Symbol):
+                try:
+                    tok = int(tok)
+                except ValueError:
+                    pass
+            (stack[-1] if stack else forms).append(tok)
+    if stack:
+        raise ValueError("unbalanced (")
+    return forms
+
+
+def read_registry(path):
+    return read_registry_text(Path(path).read_text(encoding="utf-8"))
+
+
+def read_registry_text(text):
+    secrets = []
+    for form in read_forms(text):
+        if not (isinstance(form, list) and form and form[0] == "secret"
+                and isinstance(form[0], Symbol) and len(form) >= 2):
+            raise ValueError(f"not a (secret …) form: {str(form)[:60]}")
+        props = form[2:]
+        if len(props) % 2:
+            raise ValueError(f"{form[1]}: odd property list")
+        plist = {str(k)[1:]: v for k, v in zip(props[::2], props[1::2])}
+        plist["name"] = str(form[1])
+        secrets.append(plist)
+    return secrets
+
+
+def read_hashes(path):
+    with open(path, newline="", encoding="utf-8") as f:
+        return {row["name"]: (int(row["length"]), row["sha256_12"])
+                for row in csv.DictReader(f, delimiter="\t")}
+
+
+def vault_of(secret, by_name):
+    """KeePassXC path of SECRET (an alias uses its target's entry)."""
+    if secret.get("status") == "alias":
+        target = by_name.get(str(secret.get("alias-of")))
+        return target.get("vault") if target else None
+    return secret.get("vault")
+
+
+def expected_entries(secrets):
+    """(path, kind, status, names) for each entry, in registry order."""
+    by_name = {s["name"]: s for s in secrets}
+    entries, index, unplaced = [], {}, []
+    for s in secrets:
+        vault = vault_of(s, by_name)
+        if type(vault) is not str:  # absent, or the symbol `unknown'
+            unplaced.append(s)
+            continue
+        if vault not in index:
+            index[vault] = len(entries)
+            entries.append({"path": vault, "kind": str(s.get("kind")),
+                            "status": str(s.get("status")), "names": []})
+        e = entries[index[vault]]
+        e["names"].append(s["name"])
+        # an entry shared by a live secret and an alias is required
+        if str(s.get("status")) in REQUIRED and e["status"] not in REQUIRED:
+            e["status"] = str(s.get("status"))
+    return entries, unplaced
+
+
+# ---------------------------------------------------------------- database
+
+def fingerprint(value):
+    return len(value), hashlib.sha256(value.encode()).hexdigest()[:12]
+
+
+def find_entry(kp, path):
+    *groups, title = path.split("/")
+    group = kp.root_group
+    for name in groups:
+        group = next((g for g in group.subgroups if g.name == name), None)
+        if group is None:
+            return None
+    return next((e for e in group.entries if e.title == title), None)
+
+
+def open_db(db, keyfile):
+    from pykeepass import PyKeePass  # imported late: `list` works without it
+    fd = os.environ.get("SEM_KDBX_PASSWORD_FD")
+    if fd:
+        with os.fdopen(int(fd)) as f:
+            password = f.readline().rstrip("\n")
+    else:
+        password = getpass.getpass(f"Password for {db}: ")
+    try:
+        return PyKeePass(str(db), password=password or None, keyfile=keyfile)
+    finally:
+        del password
+
+
+def check(entries, unplaced, hashes, kp, out):
+    problems = 0
+    def say(level, path, msg):
+        nonlocal problems
+        if level == "ERROR":
+            problems += 1
+        print(f"{level:7} {path}: {msg}", file=out)
+
+    for e in entries:
+        path, required = e["path"], e["status"] in REQUIRED
+        names = ", ".join(e["names"])
+        entry = find_entry(kp, path)
+        if entry is None:
+            say("ERROR" if required else "INFO", path,
+                f"missing ({names}; status {e['status']})")
+            continue
+        if e["kind"] == "env":
+            value = entry.password or ""
+            if not value:
+                say("ERROR" if required else "INFO", path, f"empty password ({names})")
+                continue
+            actual = fingerprint(value)
+            del value
+            for name in e["names"]:
+                want = hashes.get(name)
+                if want is None:
+                    say("WARN", path, f"{name}: no line in value-hashes.tsv; "
+                        f"actual {actual[0]}\t{actual[1]}")
+                elif want != actual:
+                    say("ERROR" if required else "WARN", path,
+                        f"{name}: hash mismatch: expected {want[0]} {want[1]}, "
+                        f"actual {actual[0]} {actual[1]}")
+                else:
+                    say("OK", path, f"{name}: {actual[0]} {actual[1]}")
+        else:
+            files = [a.filename for a in entry.attachments]
+            if e["kind"] in ("ssh-auth", "ssh-sign", "gpg") and not files:
+                say("ERROR" if required else "WARN", path,
+                    f"no attachments ({e['kind']} key expected)")
+            elif e["kind"] == "file" and not files and not (entry.notes or entry.password):
+                say("ERROR" if required else "WARN", path, "no attachment, notes or password")
+            else:
+                say("OK", path, f"{e['kind']}; attachments: {', '.join(files) or '-'}")
+    for s in unplaced:
+        if s.get("kind") in ("oauth-state",):
+            continue
+        say("INFO", s["name"], f"no :vault in the registry (kind {s.get('kind')}, "
+            f"status {s.get('status')})")
+    return problems
+
+
+def cmd_list(entries, unplaced, hashes, out):
+    print("path\tkind\tstatus\tnames\texpected (length sha256_12)", file=out)
+    for e in entries:
+        exp = "; ".join(f"{hashes[n][0]} {hashes[n][1]}" for n in e["names"] if n in hashes)
+        if e["kind"] == "env" and not exp:
+            exp = "UNKNOWN"
+        elif e["kind"] != "env":
+            exp = {"ssh-auth": "attachment (private key)", "ssh-sign": "attachment (private key)",
+                   "gpg": "attachment (secret key export)",
+                   "file": "attachment or notes"}.get(e["kind"], "-")
+        print(f"{e['path']}\t{e['kind']}\t{e['status']}\t{', '.join(e['names'])}\t{exp}", file=out)
+    for s in unplaced:
+        if s.get("kind") != "oauth-state":
+            print(f"-\t{s.get('kind')}\t{s.get('status')}\t{s['name']}\tno :vault yet", file=out)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="sem-kdbx-check", description=__doc__.split("\n")[0])
+    ap.add_argument("--registry", default=REPO / "secrets" / "registry.sexp")
+    ap.add_argument("--hashes", default=REPO / "secrets" / "value-hashes.tsv")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("list", help="entries the database must have")
+    c = sub.add_parser("check", help="compare the database with the registry")
+    c.add_argument("db", nargs="?", default=DEFAULT_DB)
+    c.add_argument("--keyfile")
+    args = ap.parse_args(argv)
+
+    for f in (args.registry, args.hashes):
+        if not Path(f).is_file():
+            sys.exit(f"sem-kdbx-check: {f} not found; set SEM_SYSCONFIG to the "
+                     "sysconfig checkout or pass --registry/--hashes")
+    secrets = read_registry(args.registry)
+    hashes = read_hashes(args.hashes)
+    entries, unplaced = expected_entries(secrets)
+    if args.cmd == "list":
+        cmd_list(entries, unplaced, hashes, sys.stdout)
+        return 0
+    kp = open_db(args.db, args.keyfile)
+    problems = check(entries, unplaced, hashes, kp, sys.stdout)
+    print(f"\n{problems} problem(s)" if problems else "\nno problems", file=sys.stdout)
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

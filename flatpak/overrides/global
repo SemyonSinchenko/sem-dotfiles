@@ -1,0 +1,4 @@
+[Context]
+# ~/.icons, ~/.themes — as before; /gnu/store:ro — theme, icon and font
+# symlinks from guix home point into the store; without it apps see broken links.
+filesystems=~/.icons:ro;~/.themes:ro;/gnu/store:ro

@@ -1,0 +1,46 @@
+;;; bin/gulie-run — run the gulie linter inside `guix repl'.
+;;;
+;;;   guix time-machine -C channels.scm -- repl -L . -L GULIE/share/guile/site/3.0 \
+;;;     -- bin/gulie-run [GULIE-OPTION…] -- FILE…
+;;;
+;;; `guix repl' puts the pinned Guix modules on the load path, so gulie's
+;;; semantic pass can compile modules that import (guix …) and (gnu …).
+;;; bin/sysconfig-check.sh (step gulie) builds the package and calls this.
+;;;
+;;; Each FILE is checked in its own child process: compiling a module
+;;; redefines it with no bindings, and a later file that imports that module
+;;; would then get false "unbound variable" warnings.  The Guix modules are
+;;; loaded once, before the fork.  Exit status: the highest of the children.
+;;;
+;;; No .scm suffix: this is a script, not a module, and lives under `-L .'.
+
+(use-modules (srfi srfi-1)
+             (srfi srfi-11)
+             (srfi srfi-26)
+             (gulie rules surface)
+             (gulie rules comments)
+             (gulie compiler)
+             (gulie cli))
+
+(define (split-args args)
+  (let-values (((opts rest) (break (cut string=? "--" <>) args)))
+    (values opts (if (null? rest) '() (cdr rest)))))
+
+(define (check-file opts file)
+  (force-output (current-output-port))
+  (force-output (current-error-port))
+  (let ((pid (primitive-fork)))
+    (if (zero? pid)
+        (let ((rc (catch #t
+                    (lambda ()
+                      ((@@ (gulie cli) main) (cons "gulie" (append opts (list file)))))
+                    (lambda args
+                      (format (current-error-port) "~a: gulie crashed: ~s~%" file args)
+                      2))))
+          (force-output (current-output-port))
+          (force-output (current-error-port))
+          (primitive-exit rc))
+        (status:exit-val (cdr (waitpid pid))))))
+
+(let-values (((opts files) (split-args (cdr (command-line)))))
+  (exit (fold (lambda (file rc) (max rc (check-file opts file))) 0 files)))

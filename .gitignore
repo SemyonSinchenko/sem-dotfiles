@@ -1,0 +1,120 @@
+# .gitignore — an allowlist.
+#
+# Git holds only what is needed to restore the system from the repository
+# and the KeePassXC database, roll it back, and check a change (README.md,
+# "What is in git").  Everything else — reports, logs, tasks, inventory,
+# agent notes — goes to .agents/memory/ (AGENTS.md) and stays out of here.
+# A new top-level directory is ignored until it is added to the list below —
+# this is intentional.
+#
+# Protection against `git add -f` — the forbidden-files hook in .pre-commit-config.yaml.
+
+/*
+!/.gitignore
+!/.gitleaks.toml
+!/.gulie.sexp
+!/.pre-commit-config.yaml
+!/AGENTS.md
+!/README.md
+!/channels.scm
+!/agents/
+!/bin/
+!/dconf/
+!/dotfiles/
+!/emacs/
+!/flatpak/
+!/home/
+!/os/
+!/dev/
+!/sem/
+!/tests/
+!/secrets/
+
+# --- Derived: generated, not stored ---------------------------------------
+# M-x sem-secrets-generate-rotation (or any DONE/rotate) from registry.sexp.
+/secrets/rotation.org
+
+# --- Secrets: values only in KeePassXC (secrets/README.md) ---------------
+.env
+.env.*
+!.env.example
+.envrc
+*.kdbx
+*.kdb
+*.keyx
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.keytab
+*.ppk
+*.age
+*.gpg
+*.pgp
+*.ovpn
+id_rsa*
+id_dsa*
+id_ecdsa*
+id_ed25519*
+!*.pub
+.netrc
+.pgpass
+.git-credentials
+.npmrc
+.pypirc
+credentials
+credentials.json
+secring.*
+rclone.conf
+# in secrets/ssh/ — public parts only (sem-secrets.el)
+/secrets/ssh/*
+!/secrets/ssh/*.pub
+
+# --- Editor backups -------------------------------------------------------
+# They can be copies of secrets: ~/.config/eca/config.json~.
+*~
+\#*\#
+.#*
+*.swp
+*.orig
+*.rej
+
+# --- Emacs: ~/.emacs.d → emacs/ (sem/services/out-of-store.scm) -----------
+# State that Emacs and packages write into user-emacs-directory.
+# After `git subtree add --prefix emacs`, reconcile with the config's emacs/.gitignore.
+*.elc
+*.eln
+/emacs/elpa/
+/emacs/eln-cache/
+/emacs/auto-save-list/
+/emacs/backups/
+/emacs/var/
+/emacs/.cache/
+/emacs/.local/
+/emacs/transient/
+/emacs/url/
+/emacs/request/
+/emacs/tramp
+/emacs/history
+/emacs/recentf
+/emacs/savehist
+/emacs/places
+/emacs/projects
+/emacs/projectile*
+/emacs/network-security.data
+/emacs/.org-id-locations
+/emacs/org-roam.db
+/emacs/*.db
+/emacs/eshell/
+/emacs/server/
+/emacs/custom.el
+/emacs/.lsp-session-*
+/emacs/tree-sitter/
+
+# --- Builds ------------------------------------------------------------------
+/os/local-rpms/*.rpm
+__pycache__/
+*.py[co]
+node_modules/

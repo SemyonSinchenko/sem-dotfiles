@@ -1,0 +1,9 @@
+# context.list — repositories the agent sees as context (read-only).
+# In the container: /context/<basename>. Committed state only;
+# git-ignored files (.env, etc.) are not included.
+# Paths — adjust to your own.
+
+~/github/spark-connect-emacs # dbx-el (github.com/SemyonSinchenko/dbx-el)
+~/github/org-roam-ladybug
+~/github/sem-assistant-el
+~/github/Lexicon/ # lexicon-emacs (github.com/SemyonSinchenko/lexicon-emacs)

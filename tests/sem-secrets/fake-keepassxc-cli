@@ -1,0 +1,11 @@
+#!/bin/sh
+# keepassxc-cli stub: logs the arguments and the number of stdin lines.
+# stdin values are not logged; for attachment-import it checks that the
+# given file is an OpenSSH private key.
+lines=$(wc -l | tr -d ' ')
+extra=""
+if [ "$1" = attachment-import ]; then
+  eval "f=\${$#}"
+  grep -q "OPENSSH PRIVATE KEY" "$f" 2>/dev/null && extra=" imported-private-key=yes"
+fi
+echo "keepassxc-cli $* stdin-lines=$lines$extra" >> "$SEM_SECRETS_TEST_LOG"

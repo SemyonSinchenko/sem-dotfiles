@@ -1,0 +1,73 @@
+# os/Containerfile — derived Fedora Silverblue 45 image for sysconfig.
+#
+# Why a custom image:
+# on Fedora 42+ Atomic the root is composefs, so top-level directories
+# (/gnu) can no longer be created on the host (chattr -i doesn't work). The
+# /gnu directory is created here, in the image; store data lives in /var/gnu
+# (shared between deployments, survives upgrade and rollback).
+#
+# Build and switch (bin/install-os.sh does this idempotently):
+#   podman build -t localhost/sem-silverblue:45 -f os/Containerfile os/
+#   rpm-ostree rebase ostree-unverified-image:containers-storage:localhost/sem-silverblue:45
+#   systemctl reboot
+# Rollback: rpm-ostree rollback && systemctl reboot.
+#
+# Everything here that is GUESSED and verified on a VM is marked.  Package
+# layers: 6 + LocalPackage (target ≤ 8).
+
+ARG BASE=quay.io/fedora/fedora-silverblue:45
+FROM ${BASE}
+
+# --- 1. Packages that need system integration (OS-IMAGE)
+# openvpn3-client — system service and D-Bus; gnome-tweaks — host gsettings
+# schemas; ghostty — session terminal (not in Guix); fuse/fuse-libs —
+# fusermount for AppImage and rclone mount.  ghostty and openvpn3-client are
+# NOT in Fedora 45 (dnf: "No match for argument"); on the host they come from
+# COPR scottames/ghostty and dsommers/openvpn3.
+# .repo files — as served by copr.fedorainfracloud.org for fedora-45.
+COPY files/yum.repos.d/ /etc/yum.repos.d/
+RUN dnf install -y \
+        openvpn3-client \
+        gnome-tweaks \
+        ghostty \
+        fuse fuse-libs \
+    && dnf clean all
+
+# --- 2. LocalPackage: Canon printer driver (the only RPM without a repo)
+# The RPM is not stored in the repository (vendor binary): the human puts it
+# into os/local-rpms/ before building.  Without the file the layer is skipped.
+COPY local-rpms/ /tmp/local-rpms/
+RUN if ls /tmp/local-rpms/cnijfilter2-*.rpm >/dev/null 2>&1; then \
+        dnf install -y /tmp/local-rpms/cnijfilter2-*.rpm && dnf clean all; \
+    else echo "os: cnijfilter2 RPM not provided — Canon printer left without a driver"; fi \
+    && rm -rf /tmp/local-rpms
+
+# --- 3. Guix: mount point, user, units, SELinux
+# /gnu is an empty directory in the image; gnu.mount binds /var/gnu onto it.
+RUN mkdir -p /gnu
+
+COPY files/sysusers.d/guix.conf  /usr/lib/sysusers.d/guix.conf
+# /var/gnu and /var/guix are created by guix-first-boot, NOT tmpfiles.d: in
+# the VM tmpfiles got EACCES (systemd_tmpfiles_t can't create dirs with
+# guix_* types, hidden by dontaudit), gnu.mount checks
+# its condition before tmpfiles-setup, and `d /var/guix 0755 root root` would
+# reset the owner to root over guix-daemon on every boot.
+# Units guix-daemon, gnu-store.mount, guix-gc.* — from the Guix pin (109be7e6),
+# unmodified (os/files/UPSTREAM.sha256); ostree specifics go in drop-ins.
+COPY files/systemd/              /usr/lib/systemd/system/
+COPY files/libexec/guix-first-boot /usr/libexec/guix-first-boot
+COPY files/profile.d/zz-guix.sh  /etc/profile.d/zz-guix.sh
+
+# guix-daemon SELinux policy from the pin (instead of system-wide permissive).
+# /var/gnu gets the same labels as /gnu (fcontext equivalence) so that a
+# relabel of /var doesn't reset them.  semodule/semanage during the image
+# build — GUESSED (derived Fedora Atomic images do this; verify on a VM).
+COPY files/selinux/guix-daemon.cil /usr/share/selinux/packages/guix-daemon.cil
+RUN semodule -i /usr/share/selinux/packages/guix-daemon.cil \
+    && semanage fcontext -a -e /gnu /var/gnu
+
+RUN systemctl enable gnu.mount gnu-store.mount guix-first-boot.service \
+                     guix-daemon.service guix-gc.timer
+
+# --- 4. Image check
+RUN bootc container lint || ostree container commit

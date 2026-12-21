@@ -1,0 +1,19 @@
+# sysconfig (os/Containerfile): /gnu is an empty directory in the image
+# (composefs, immutable); store data lives in /var/gnu, shared by all ostree
+# deployments.  The daemon needs the canonical path /gnu/store, hence a
+# bind mount rather than a symlink (https://issues.guix.gnu.org/21209).
+[Unit]
+Description=GNU Guix store from /var/gnu (sysconfig)
+DefaultDependencies=no
+RequiresMountsFor=/var
+ConditionPathIsDirectory=/var/gnu
+Before=gnu-store.mount guix-daemon.service local-fs.target
+
+[Mount]
+What=/var/gnu
+Where=/gnu
+Type=none
+Options=bind
+
+[Install]
+WantedBy=local-fs.target

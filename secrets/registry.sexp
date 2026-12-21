@@ -1,0 +1,363 @@
+;;; secrets/registry.sexp — secret registry. DATA ONLY.
+;;;
+;;; There are no values here and never will be. The file is read only via
+;;; `read` (Guile and Emacs), never via load/eval.
+;;;
+;;; Initial version, assembled 2026-12-14 from a host inventory (secret
+;;; usage scans and SSH/GPG command output). Statuses are preliminary:
+;;;   live        in use
+;;;   alias       same value under another name (:alias-of)
+;;;   quarantine  probably dead: drop from the environment, revoke in 2 weeks
+;;;   revoke      revoke at the provider and delete
+;;;   eval        needs a human decision (:question)
+;;; :rotated unknown — date of the last rotation is unknown (most likely
+;;; never).
+;;; Consumers squashfs-root (AnythingLLM) and the mlflow venv are false
+;;; positives and are not in the registry.
+
+;;; ---------------------------------------------------------------- env
+
+(secret DEEPSEEK_API_KEY
+  :kind env
+  :vault "AI/deepseek/DEEPSEEK_API_KEY"
+  :registered-at ((provider "platform.deepseek.com")
+                  (server-env "sem-assistant" "DEEPSEEK_API_KEY"))
+  :consumers (emacs-desktop run-claude run-codex run-dsh run-pa run-pi
+              server:sem-assistant project:org-roam-ladybug)
+  :copies ("~/.config/anythingllm-desktop/storage/.env")
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret OPENROUTER_API_KEY
+  :kind env
+  :vault "AI/openrouter/OPENROUTER_API_KEY"
+  :registered-at ((provider "openrouter.ai/keys"))
+  :consumers (emacs-desktop run-claude run-codex run-dsh run-pa run-pi)
+  :copies ("~/.config/anythingllm-desktop/storage/.env")
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret OPENROUTER_KEY
+  :kind env
+  :alias-of OPENROUTER_API_KEY
+  :consumers (project:sem-assistant-el)
+  :note "Same value as OPENROUTER_API_KEY (sha256 8922f5debffb). Switch the project's docker-compose to ${OPENROUTER_API_KEY}, then delete the alias."
+  :status alias)
+
+(secret ZAI_API_KEY
+  :kind env
+  :vault "AI/z-ai/ZAI_API_KEY"
+  :registered-at ((provider "z.ai"))
+  :consumers (emacs-desktop run-claude run-codex run-dsh run-pa run-pi)
+  :copies ("~/.config/anythingllm-desktop/storage/.env")
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret CLAUDE_KEY
+  :kind env
+  :vault "AI/anthropic-api-helix/CLAUDE_KEY"
+  :registered-at ((provider "console.anthropic.com"))
+  :consumers (helix)
+  :note "The only consumer is ~/.config/helix/languages.toml; hx was last run on 2025-08-25."
+  :rotated unknown
+  :status quarantine)
+
+(secret MINIMAX_API_KEY
+  :kind env
+  :vault "AI/minimax/MINIMAX_API_KEY"
+  :registered-at ((provider "minimax"))
+  :consumers ()
+  :copies ("~/.config/anythingllm-desktop/storage/.env"
+           "~/.config/eca/config.json~")
+  :note "Only AnythingLLM (unused) and a backup of the eca config."
+  :rotated unknown
+  :status quarantine)
+
+(secret GPT_KEY
+  :kind env
+  :vault "AI/openai/GPT_KEY"
+  :registered-at ((provider "platform.openai.com"))
+  :consumers ()
+  :note "Nowhere except .profile."
+  :rotated unknown
+  :status quarantine)
+
+(secret OLLAMA_API_KEY
+  :kind env
+  :vault "AI/ollama/OLLAMA_API_KEY"
+  :registered-at ((provider "ollama.com"))
+  :consumers ()
+  :note "Nowhere except .profile; ollama last appears in history on 2026-04-24."
+  :rotated unknown
+  :status quarantine)
+
+(secret COPILOT_OAUTH_TOKEN
+  :kind env
+  :vault "AI/github-copilot/COPILOT_OAUTH_TOKEN"
+  :registered-at ((provider "github.com/settings/applications"))
+  :consumers ()
+  :note "Nowhere except .profile. An OAuth token in env."
+  :rotated unknown
+  :status quarantine)
+
+(secret BAILIAN_CODING_PLAN_API_KEY
+  :kind env
+  :vault "AI/alibaba-bailian/BAILIAN_CODING_PLAN_API_KEY"
+  :registered-at ((provider "bailian.console.aliyun.com"))
+  :consumers ()
+  :note "Nowhere except .profile."
+  :rotated unknown
+  :status quarantine)
+
+;;; ---------------------------------------------------------------- ssh
+
+(secret github-auth
+  :kind ssh-auth
+  :vault "Dev/GitHub/auth"
+  :public "secrets/ssh/github-auth.pub"
+  :public-fingerprint "SHA256:0b+nGUfa1g6nCcA2ZBm2H7MpmIGxgwcda0Vkn2iVWo8"
+  :file "~/.ssh/github"
+  :registered-at ((github-account-key "main" 99129948))
+  :consumers (git:github)
+  ;; Directories where git uses this key (includeIf).  Default: all clones
+  ;; in ~/github/; when split into per-repository keys, each deploy key
+  ;; gets its own :git-dirs.
+  :git-dirs ("~/github/")
+  :note "Added about 2 years ago, never rotated, permanently loaded in gcr-ssh-agent. ~/.ssh/config has a typo: Host hithub. Plan: split into github-push and github-sign."
+  :rotate-every 30
+  :rotated unknown
+  :status live)
+
+(secret hetzner-vps
+  :kind ssh-auth
+  :vault "Infra/VPS/hetzner/SEM_ASSISTANT"
+  :public "secrets/ssh/hetzner-vps.pub"
+  :public-fingerprint "SHA256:SJdfBGfgbhPEzR96w9bAkbkK6zsq/72Yxd3i0P9aDVw"
+  :file "~/.ssh/id_ed25519_hetzner"
+  :registered-at ((authorized-keys "root@37.27.243.116"))
+  :consumers (ssh:root@37.27.243.116 server:sem-assistant)
+  :rotate-every 90
+  :rotated "2026-04-14"
+  :note "Confirmed by the human: key for the VPS running sem-assistant-el. Date taken from the key comment; never rotated. To rotate: add the new key to authorized_keys, test login, remove the old one — do not lose access to the server."
+  :status live)
+
+(secret ruvds
+  :kind ssh-auth
+  :vault "Infra/VPS/ruvds/SNIKKET"
+  :public "secrets/ssh/ruvds.pub"
+  :public-fingerprint "SHA256:5wy0+OYnbukIE4DZUHJivsfp/EVaTes7oObDVWbqYt4"
+  :file "~/.ssh/ruvds_rsa"
+  :registered-at ((authorized-keys "root@45.142.36.163"))
+  :consumers (ssh:root@45.142.36.163 server:snikket)
+  :note "The RuVDS VPS runs the Snikket XMPP server (Dino is its client); confirmed alive by the human 2026-12-20. RSA-4096; to rotate to ed25519: add the new key to authorized_keys, test login, remove the old one."
+  :rotated unknown
+  :status live)
+
+(secret aws-fs-benchmark
+  :kind ssh-auth
+  :vault "Infra/AWS/fs-benchmark"
+  :file "~/.ssh/fs-benchmark.pem"
+  :registered-at ((aws-ec2-key-pair "fs-benchmark"))
+  :consumers (ssh:ec2-54-89-97-36.compute-1.amazonaws.com)
+  :question "Is the benchmark instance still needed? If not, delete the key pair in AWS."
+  :rotated unknown
+  :status quarantine)
+
+(secret vps-org-roam
+  :kind ssh-auth
+  :vault "Infra/VPS/hetzner/ORG_ROAM"
+  :file "~/.ssh/vps-org-roam"
+  :registered-at ()
+  :consumers ()
+  :note "Not in root's authorized_keys on the Hetzner VPS (checked by the human 2026-12-21: only hetzner-vps is there). Delete the KeePassXC entry and ~/.ssh/vps-org-roam, then remove this form."
+  :rotated unknown
+  :status revoke)
+
+;;; AWS: admin access key (IAM, full rights), for the aws CLI of the
+;;; human only.  The only consumer is the aws wrapper, so no agent launcher
+;;; receives these keys; no ~/.aws/credentials file.  The region is set in
+;;; home/configs.scm.
+
+(secret AWS_ACCESS_KEY_ID
+  :kind env
+  :vault "Infra/AWS/sem-admin/AWS_ACCESS_KEY_ID"
+  :registered-at ((provider "https://console.aws.amazon.com/iam/"))
+  :consumers (aws)
+  :rotate-every 90
+  :rotated "2026-12-20"
+  :status live)
+
+(secret AWS_SECRET_ACCESS_KEY
+  :kind env
+  :vault "Infra/AWS/sem-admin/AWS_SECRET_ACCESS_KEY"
+  :registered-at ((provider "https://console.aws.amazon.com/iam/"))
+  :consumers (aws)
+  :rotate-every 90
+  :rotated "2026-12-20"
+  :status live)
+
+;;; Nextcloud (Hetzner Storage Share): app password of the desktop client.
+;;; sem-nextcloud-setup (home/desktop.scm) passes it to the client once; the
+;;; client then keeps its own copy in the Secret Service (KeePassXC).
+;;; Rotation: create a new app password (Settings → Security), revoke the
+;;; old one, update this entry; the client asks to log in again.
+
+(secret NEXTCLOUD_APP_PASSWORD
+  :kind env
+  :vault "Infra/Nextcloud/desktop-app-password/NEXTCLOUD_APP_PASSWORD"
+  :registered-at ((provider "https://nx34152.your-storageshare.de/settings/user/security"))
+  :consumers (sem-nextcloud-setup secret-service:nextcloud-client)
+  :rotated "2026-12-20"
+  :status live)
+
+(secret NEXTCLOUD_ACCOUNT_PASSWORD
+  :kind env
+  :vault "Infra/Nextcloud/login-password/NEXTCLOUD_ACCOUNT_PASSWORD"
+  :registered-at ((provider "https://nx34152.your-storageshare.de/login"))
+  :consumers (browser:nextcloud)
+  :note "The web login of the Nextcloud account; no program gets it. Desktop clients use app passwords (NEXTCLOUD_APP_PASSWORD)."
+  :rotated unknown
+  :status live)
+
+;;; ------------------------------------------- sem-assistant (VPS, Hetzner)
+;;; The server is managed by its own repository (make rollout / make
+;;; rollback), not sysconfig. Listed here: secrets with copies in the
+;;; server's .env, and their clients on this machine and the phone.
+;;; Rotation = update .env on the server + make rollout + update clients.
+
+(secret WEBDAV_PASSWORD
+  :kind env
+  :vault "Infra/sem-assistant/webdav/WEBDAV_PASSWORD"
+  :registered-at ((server-env "sem-assistant" "WEBDAV_PASSWORD"))
+  ;; rclone:semdav: the remote is defined in home/configs.scm (URL, user)
+  ;; and used by the semsync alias.
+  ;; copy:proton-pass: Proton Pass holds the passwords of accounts (browser
+  ;; autofill, sync); KeePassXC holds the keys of dev tooling.  This
+  ;; password is in both, so a rotation updates both.
+  :consumers (rclone:semdav phone:orgzly browser:organice copy:proton-pass)
+  :question "Where else was the password entered (phone, browser)?"
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret ORGNOTE_API_TOKEN
+  :kind env
+  :vault "Infra/sem-assistant/orgnote/ORGNOTE_API_TOKEN"
+  :registered-at ((server-env "sem-assistant" "ORGNOTE_API_TOKEN"))
+  :consumers (orgnote-cli)
+  :question "Is the token shared by the server and orgnote-cli, or does the client have its own (~/.orgnote/config.toml)?"
+  :rotated unknown
+  :status eval)
+
+(secret sem-assistant-git-sync
+  :kind ssh-auth
+  :vault unknown
+  :file "server:/root/.ssh/id_rsa (in the emacs container)"
+  :registered-at ((git-remote unknown))
+  :consumers (server:sem-assistant)
+  :question "Where does the server push org-roam (GitHub deploy key? which repository)? The key lives only on the server — keep a copy in KeePassXC?"
+  :rotated unknown
+  :status eval)
+
+;;; ---------------------------------------------------------------- gpg
+
+(secret gpg-git-signing
+  :kind gpg
+  :vault "Dev/gpg-sem-git-signing"
+  :fingerprint "601B77EFDFAEE1712604D66A302AE33B2F4269CB"
+  :registered-at ((github-gpg-key unknown))
+  :consumers (git:commit-signing)
+  :note "user.signingkey points to the encryption subkey 6A8E2E93B67D219B. Plan: replace with SSH signing (ssh-sign); old signatures on GitHub stay verified."
+  :expires "2029-08-24"
+  :rotated "2026-08-25"
+  :status live)
+
+(secret gpg-maven-graphframes
+  :kind gpg
+  :vault "OSS/Maven/graphframes-pgp"
+  :fingerprint "E8497197A13D835014C7D399A152C325DF082D33"
+  :registered-at ((keyserver unknown) (github-actions-secret unknown))
+  :consumers (publish:maven:graphframes)
+  :question "Is the key used in CI? If so, the private half is not needed on the laptop."
+  :expires "2028-06-09"
+  :rotated "2025-06-10"
+  :status live)
+
+(secret gpg-maven-safetensors-spark
+  :kind gpg
+  :vault "OSS/Maven/safetensors-spark-pgp"
+  :fingerprint "9967FA76E3BB63AB1EFE03CE377E918F466E0CA2"
+  :registered-at ((keyserver unknown))
+  :consumers (publish:maven:safetensors-spark)
+  :expires "2029-02-22"
+  :rotated "2026-02-23"
+  :status live)
+
+(secret gpg-sem-second-string-1
+  :kind gpg
+  :fingerprint "3D5F3093548C313E0706857203FEF760CBFE02A6"
+  :consumers ()
+  :question "Purpose? Two sem-second-string keys were created on the same day."
+  :expires "2029-06-03"
+  :status eval)
+
+(secret gpg-sem-second-string-2
+  :kind gpg
+  :fingerprint "8973D9350DC2C7107BC66544E1514F9FF4D6FE1F"
+  :consumers ()
+  :question "Purpose? Probably a duplicate of gpg-sem-second-string-1."
+  :expires "2029-06-03"
+  :status eval)
+
+;;; ---------------------------------------------------------------- files
+
+(secret maven-central-token
+  :kind file
+  :vault "OSS/Maven/central-token"
+  :registered-at ((provider "central.sonatype.com"))
+  :consumers (publish:maven)
+  :note "Currently a .txt in Backup/OSS. If that folder syncs to the cloud, reissue after moving it."
+  :question "Publishing from the laptop or from CI?"
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret rclone-config
+  :kind file
+  :file "~/.config/rclone/rclone.conf"
+  :consumers (rclone)
+  :question "Which remotes, and do they hold tokens? Move to RCLONE_CONFIG_<REMOTE>_*."
+  :status eval)
+
+;;; ---------------------------------------------------------- oauth-state
+;;; Not stored in KeePassXC: refresh tokens are reissued on refresh.
+;;; They live in the account's state directory, mounted only into its
+;;; container.
+
+(secret claude@work
+  :kind oauth-state
+  :state-dir "~/.claude"
+  :consumers (agent:claude@work)
+  :status live)
+
+(secret claude@personal
+  :kind oauth-state
+  :state-dir "~/.claude-personal"
+  :consumers (agent:claude@personal)
+  :status live)
+
+;;; Accounts of the other agents (default: every sem-dev-container agent,
+;;; two profiles each).  New directories go under ~/.local/state/agents/;
+;;; claude still uses the old ~/.claude*, moving it is a migration step.
+
+(secret codex@work      :kind oauth-state :state-dir "~/.local/state/agents/codex@work"      :consumers (agent:codex@work)      :status live)
+(secret codex@personal  :kind oauth-state :state-dir "~/.codex"                              :consumers (agent:codex@personal)  :note "Currently ~/.codex (run-codex)." :status live)
+(secret dsh@work        :kind oauth-state :state-dir "~/.local/state/agents/dsh@work"        :consumers (agent:dsh@work)        :status live)
+(secret dsh@personal    :kind oauth-state :state-dir "~/.dsh"                                :consumers (agent:dsh@personal)    :note "Currently ~/.dsh (run-dsh)." :status live)
+(secret pi@work         :kind oauth-state :state-dir "~/.local/state/agents/pi@work"         :consumers (agent:pi@work)         :status live)
+(secret pi@personal     :kind oauth-state :state-dir "~/.pi"                                 :consumers (agent:pi@personal)     :note "Currently ~/.pi (run-pi)." :status live)
+(secret prime@work      :kind oauth-state :state-dir "~/.local/state/agents/prime@work"      :consumers (agent:prime@work)      :status live)
+(secret prime@personal  :kind oauth-state :state-dir "~/.prime"                              :consumers (agent:prime@personal)  :note "Currently ~/.prime (run-pa)." :status live)
