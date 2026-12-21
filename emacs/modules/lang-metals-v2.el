@@ -1,4 +1,4 @@
-;;; lang-metals-v2.el --- Metals v2 (2.0.0-M14) Eglot setup for Scala -*- lexical-binding: t; -*-
+;;; lang-metals-v2.el --- Metals v2 Eglot setup for Scala -*- lexical-binding: t; -*-
 
 ;;; Commentary:
 ;; Opt-in Metals v2 configuration.  Loaded only when
@@ -24,9 +24,9 @@ Must be on PATH (or an absolute path)."
   :type 'string
   :group 'eglot)
 
-(defcustom my-metals-v2-server-version "2.0.0-M14"
+(defcustom my-metals-v2-server-version "2.0.0-RC1"
   "Metals server version requested via `initializationOptions'.
-Matches `metals-v2 --version' (M14 at the time of writing)."
+Matches the metals-v2 package of the Guix profile (sysconfig)."
   :type 'string
   :group 'eglot)
 

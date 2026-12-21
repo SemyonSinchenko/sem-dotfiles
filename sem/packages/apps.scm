@@ -1,4 +1,4 @@
-;;; sem/packages/apps.scm — npm and Python applications from lockfiles.
+;;; sem/packages/apps.scm — npm, Python and JVM applications from lockfiles.
 ;;;
 ;;; Lockfiles live in sem/packages/lock/<name>/ (see the README.md there).
 ;;; The mechanism is (sem build lockfile).
@@ -12,6 +12,7 @@
   #:use-module (gnu packages gcc)
   #:use-module (gnu packages node)
   #:use-module (gnu packages compression)
+  #:use-module ((gnu packages java) #:select (openjdk17))
   #:use-module (sem build lockfile)
   #:use-module (sem packages toolchains))
 
@@ -93,6 +94,55 @@ tarball is verified against the integrity value in the lockfile.")
 OrgNote server.  The npm tree is laid out from package-lock.json, and every
 tarball is verified against the integrity value in the lockfile.")
     (license license:expat)))
+
+;;; ----------------------------------------------------------------- jvm
+
+(define-public metals-v2
+  ;; Scala (and Java) language server for Emacs (eglot,
+  ;; emacs/modules/lang-metals-v2.el).  Metals has no native build: the
+  ;; jars coursier resolves, run on JDK 17.  The JVM options are the ones
+  ;; Metals v2 needs (JDK compiler internals) plus coursier's launcher
+  ;; defaults (-Xss4m -Xms100m).
+  (package
+    (name "metals-v2")
+    (version "2.0.0-RC1")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (jvm-app-builder
+            (jar-lock-sources (string-append %lock-root "/metals-v2/jars.tsv"))
+            "metals-v2" "scala.meta.metals.Main" openjdk17
+            #:jvm-options
+            '("-Xss4m" "-Xms100m"
+              "-Djol.magicFieldOffset=true"
+              "-Djol.tryWithSudo=true"
+              "-Djdk.attach.allowAttachSelf"
+              "--add-opens=java.base/java.nio=ALL-UNNAMED"
+              "--add-opens=java.base/sun.nio.ch=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.model=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.resources=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED"
+              "--add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED"
+              "--add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED"
+              "--add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED"
+              "--add-opens=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED"
+              "--add-opens=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED"))))
+    (inputs (list `(,openjdk17 "jdk")))
+    (home-page "https://scalameta.org/metals/")
+    (synopsis "Scala language server, version 2 (jars from Maven Central)")
+    (description "Metals v2, the Scala and Java language server.  Its
+classpath is the list of jars in jars.tsv, each verified against the
+sha256 recorded there.")
+    (license license:asl2.0)))
 
 ;;; -------------------------------------------------------------- python
 

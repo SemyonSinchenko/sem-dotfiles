@@ -53,6 +53,12 @@ case ${SEM_GUIX:-} in
     guix() { "${SEM_GUIX_CLIENT:?}" "$@"; } ;;
 esac
 [ -f /etc/profile.d/zz-guix.sh ] && [ "${SEM_GUIX:-}" != host ] && . /etc/profile.d/zz-guix.sh
+# No offloading (see os/files/profile.d/zz-guix.sh); here too for an image
+# older than that file, and for `git commit` from a non-login session.
+case " ${GUIX_BUILD_OPTIONS:-} " in
+  *" --no-offload "*) ;;
+  *) export GUIX_BUILD_OPTIONS="${GUIX_BUILD_OPTIONS:+$GUIX_BUILD_OPTIONS }--no-offload" ;;
+esac
 have_guix() {
   [ "${SEM_GUIX:-}" = host ] || command -v guix >/dev/null && return 0
   echo "sysconfig-check: guix not found. To commit without the Guix checks:" >&2

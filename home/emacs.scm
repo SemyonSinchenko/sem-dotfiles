@@ -68,7 +68,9 @@
    (list emacs-yasnippet-capf emacs-dired-gitignore emacs-ghostel
          emacs-visual-regexp-steroids
          ;; eca-bin: the ECA server eca-emacs runs (no download)
-         emacs-eca eca-bin emacs-python-mode)))
+         emacs-eca eca-bin emacs-python-mode
+         ;; Scala/Java language server (eglot); v2 only
+         metals-v2)))
 
 (define %emacs-desktop-packages
   ;; desktop-init.el + modules/desktop-*.el

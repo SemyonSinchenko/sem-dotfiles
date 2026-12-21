@@ -78,10 +78,11 @@ Eglot и Apheleia использовали локальные ruff/mypy/etc."
 
 ;; --- Scala (Metals v1) ---
 
-(defcustom my-use-metals-v2 nil
+(defcustom my-use-metals-v2 t
   "If non-nil, use Metals v2 (`metals-v2') instead of Metals v1 for Scala.
-Set this to t and restart Emacs (or re-`require' lang-prog) to switch.
-Fallback: set back to nil to restore the stable Metals v1 setup."
+Metals v2 comes from the Guix profile (sysconfig: metals-v2); v1 is not
+installed there.  Set to nil and restart Emacs to use a `metals' (v1)
+from PATH instead."
   :type 'boolean
   :group 'eglot)
 
