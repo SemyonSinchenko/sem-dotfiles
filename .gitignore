@@ -29,6 +29,7 @@
 !/sem/
 !/tests/
 !/secrets/
+!/Makefile
 
 # --- Derived: generated, not stored ---------------------------------------
 # M-x sem-secrets-generate-rotation (or any DONE/rotate) from registry.sexp.

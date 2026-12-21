@@ -22,6 +22,7 @@ agents/        agent accounts and their static files (CLAUDE.md, AGENTS.md)
 dconf/ dotfiles/ flatpak/ emacs/   app config (emacs/: later, via git subtree)
 os/            derived Silverblue image: /gnu, guix-daemon, SELinux
 bin/           install-os.sh, legacy-dotfiles.sh, sysconfig-check.sh … (bin/README.md)
+Makefile       entry points for the steps below (`make help`)
 tests/         ERT tests for sem-secrets.el
 dev/           agent sandbox, a separate sub-project (dev/README.md)
 .gitignore     an allowlist; .gitleaks.toml and .pre-commit-config.yaml check for secrets
@@ -31,10 +32,12 @@ dev/           agent sandbox, a separate sub-project (dev/README.md)
 
 1. **OS image with Guix.** One reboot; to undo, `sudo rpm-ostree rollback`.
    ```sh
-   bin/install-os.sh preflight && bin/install-os.sh build && bin/install-os.sh rebase
+   make os-snapshot os-pin             # when switching an existing system
+   make os-deploy                      # preflight, build (BUILD_NETWORK=host), rebase
    systemctl reboot
-   bin/install-os.sh verify            # guix build hello, gc --verify, AVC
+   make os-verify                      # guix build hello, gc --verify, AVC
    ```
+   (`make` only calls `bin/install-os.sh preflight|build|rebase|verify`.)
 2. **Secrets.** Values are in the KeePassXC database
    `~/Nextcloud/sem.kdbx` (not in git; Nextcloud keeps it), at the `:vault` paths of
    the registry (`secrets/README.md`). `bin/sem-kdbx-check list` prints the

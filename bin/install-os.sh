@@ -9,7 +9,8 @@
 #
 # Phases (in order; reboot between rebase/upgrade/rollback):
 #   preflight   version, SELinux, free space on /var, whether /gnu exists
-#   build       podman build of the image from os/Containerfile (localhost/sem-silverblue:45)
+#   build       podman build of the image from os/Containerfile (localhost/sem-silverblue:45);
+#               BUILD_NETWORK=host if DNS fails inside the build
 #   rebase      rpm-ostree rebase onto the local image  → reboot
 #   verify      first-boot ran, daemon alive, guix build hello, gc --verify, AVC
 #   upgrade     rebuild the image on a fresh base, rpm-ostree upgrade → reboot → verify
@@ -55,7 +56,10 @@ build() {
   ls "$REPO"/os/local-rpms/*.rpm >/dev/null 2>&1 || echo "  (os/local-rpms is empty — skipping the cnijfilter2 layer)"
   # rootful podman: rpm-ostree reads root's containers-storage (GUESSED:
   # rpm-ostree can't see the user's rootless storage).
-  srun podman build --pull=always -t "$IMAGE" -f "$REPO/os/Containerfile" "$REPO/os"
+  # BUILD_NETWORK=host: RUN steps use the host network (when DNS does not
+  # work in podman's bridge network, e.g. with a VPN or systemd-resolved).
+  srun podman build --pull=always ${BUILD_NETWORK:+--network="$BUILD_NETWORK"} \
+       -t "$IMAGE" -f "$REPO/os/Containerfile" "$REPO/os"
   mark build
 }
 
