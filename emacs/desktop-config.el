@@ -184,10 +184,8 @@
 (setq my-desktop-enable-yasnippet t)    ; snippets from my-desktop-snippets-dir
 (setq my-desktop-enable-lexicon t)      ; AI text transforms, needs my-desktop-lexicon-dir
 (setq my-desktop-enable-kitsu t)        ; kitsu.app tracker: dashboard, search, trending
-;; Kitsu credentials live in .kitsuauth (git-ignored), two lines:
-;;   user: you@example.com
-;;   password: ...
-;; (setq my-desktop-kitsu-auth-file "~/.emacs.d/.kitsuauth")
+;; Kitsu login: KeePassXC entry (UserName + password) via the Secret Service.
+(setq my-desktop-kitsu-secret-path "/Personal/KITSU_APP")
 
 ;; ------------------------------------------------------------------
 ;; 5b. Social feeds

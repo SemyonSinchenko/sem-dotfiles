@@ -3,7 +3,7 @@
 | File | What |
 |---|---|
 | `config.lisp` | Nyxt configuration; `home/desktop.scm` links it to `~/.config/nyxt/config.lisp` |
-| `manifest.scm` | Lisp environment: SBCL, slynk, a few common libraries |
+| `manifest` | Lisp environment: SBCL, slynk, a few common libraries |
 
 Nyxt itself is the `nyxt` package in `sem/packages/nyxt.scm`: built from a
 pinned commit with SBCL and the WebKitGTK renderer, installed by
@@ -13,7 +13,7 @@ pinned commit with SBCL and the WebKitGTK renderer, installed by
 ## Environment
 
 ```sh
-guix time-machine -C channels.scm -- shell -m dotfiles/nyxt/manifest.scm
+guix time-machine -C channels.scm -- shell -m dotfiles/nyxt/manifest
 rlwrap sbcl          # a plain REPL; or M-x sly in Emacs
 ```
 

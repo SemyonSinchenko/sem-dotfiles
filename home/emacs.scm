@@ -61,6 +61,8 @@
       "emacs-rg" "emacs-projectile" "emacs-treesit-auto"
       "emacs-apheleia" "emacs-scala-mode" "emacs-jarchive"
       "emacs-sbt-mode" "emacs-rustic" "emacs-markdown-mode"
+      ;; markdown-command (preview/export of Markdown)
+      "pandoc"
       "emacs-yaml-mode" "emacs-yaml-pro" "emacs-protobuf-mode"
       "tree-sitter-python" "tree-sitter-rust" "tree-sitter-scala"
       "tree-sitter-java" "tree-sitter-yaml" "tree-sitter-json"
@@ -122,7 +124,7 @@
 (define %emacs-backup
   ;; Daily copy of the Emacs state that git cannot restore (AI chats and
   ;; memory, feeds, bookmarks, game saves) into the Nextcloud folder.  An
-  ;; allowlist: caches, histories and login tokens (lem.plstore, .kitsuauth,
+  ;; allowlist: caches, histories and login tokens (lem.plstore,
   ;; hackernews) stay local.  SQLite databases are copied with .backup, which
   ;; is consistent while Emacs has them open.  Run by
   ;; emacs-backup.timer (home/services.scm).

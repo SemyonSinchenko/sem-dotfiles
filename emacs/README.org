@@ -29,4 +29,4 @@ This configuration relies on the following external CLI and system packages.
 - =cargo=: Build tool (usually installed with Rust).
 
 *** Markdown
-- =multimarkdown=: Processor for Markdown files (configured as =markdown-command=).
+- =pandoc=: Processor for Markdown files (configured as =markdown-command=).

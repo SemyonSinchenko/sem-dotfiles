@@ -738,7 +738,7 @@ Needs the local checkout from `my-desktop-lexicon-dir'."
 
 (defcustom my-desktop-enable-kitsu t
   "Load the Kitsu tracker module (dashboard, search and trending
-in org files).  Credentials come from `my-desktop-kitsu-auth-file'."
+in org files).  Credentials come from `my-desktop-kitsu-secret-path'."
   :type 'boolean
   :group 'my-desktop)
 
@@ -1437,12 +1437,12 @@ nil keeps the tool default."
   :type 'string
   :group 'my-desktop)
 
-(defcustom my-desktop-kitsu-auth-file
-  (expand-file-name ".kitsuauth" user-emacs-directory)
-  "File with kitsu.app credentials, two lines: \"user: ...\" and
-\"password: ...\".  It MUST stay git-ignored: the module refuses to
-run when git tracks the file and warns when it is not ignored."
-  :type 'file
+(defcustom my-desktop-kitsu-secret-path nil
+  "KeePassXC entry with the kitsu.app login, e.g. \"/Personal/KITSU_APP\".
+The user name (UserName) and password come from the Secret Service
+through `secret-tool'; the KeePassXC database must be unlocked and its
+Secret Service integration enabled for the entry's group."
+  :type '(choice (const :tag "Not set" nil) string)
   :group 'my-desktop)
 
 (defcustom my-desktop-kitsu-org-file

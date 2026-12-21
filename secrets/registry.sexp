@@ -22,9 +22,11 @@
   :vault "AI/deepseek/DEEPSEEK_API_KEY"
   :registered-at ((provider "platform.deepseek.com")
                   (server-env "sem-assistant" "DEEPSEEK_API_KEY"))
-  :consumers (emacs-desktop run-claude run-codex run-dsh run-pa run-pi
+  ;; ocr: api_key_cmd in dotfiles/opencodereview/config.json (--provider deepseek).
+  :consumers (emacs-desktop ocr run-claude run-codex run-dsh run-pa run-pi
               server:sem-assistant project:org-roam-ladybug)
-  :copies ("~/.config/anythingllm-desktop/storage/.env")
+  :copies ("~/.config/anythingllm-desktop/storage/.env"
+           "~/.opencodereview/config.json (until the reconfigure replaces it)")
   :rotate-every 90
   :rotated unknown
   :status live)
@@ -51,9 +53,11 @@
   :vault "AI/z-ai/ZAI_API_KEY"
   :registered-at ((provider "z.ai"))
   ;; emacs-ide: the ECA server it starts (dotfiles/eca/config.json).
-  :consumers (emacs-desktop emacs-ide run-claude run-codex run-dsh run-pa run-pi)
+  ;; ocr: api_key_cmd in dotfiles/opencodereview/config.json (z.ai coding plan).
+  :consumers (emacs-desktop emacs-ide ocr run-claude run-codex run-dsh run-pa run-pi)
   :copies ("~/.config/anythingllm-desktop/storage/.env"
-           "~/.config/eca/config.json (until the reconfigure replaces it)")
+           "~/.config/eca/config.json (until the reconfigure replaces it)"
+           "~/.opencodereview/config.json (until the reconfigure replaces it)")
   :rotate-every 90
   :rotated unknown
   :status live)
@@ -231,6 +235,7 @@
   ;; autofill, sync); KeePassXC holds the keys of dev tooling.  This
   ;; password is in both, so a rotation updates both.
   :consumers (rclone:semdav phone:orgzly browser:organice copy:proton-pass)
+  :copies ("~/.config/rclone/rclone.conf (obscured; the remote now comes from RCLONE_CONFIG_SEMDAV_*: delete after the reconfigure)")
   :question "Where else was the password entered (phone, browser)?"
   :rotate-every 90
   :rotated unknown
@@ -251,15 +256,15 @@
   :file "server:/root/.ssh/id_rsa (in the emacs container)"
   :registered-at ((git-remote unknown))
   :consumers (server:sem-assistant)
-  :question "Where does the server push org-roam (GitHub deploy key? which repository)? The key lives only on the server — keep a copy in KeePassXC?"
+  :note "Deploy key of the server, scoped to one repository (the human, 2026-12-21): revoke it and issue a new one; then register the new key with a :vault."
   :rotated unknown
-  :status eval)
+  :status revoke)
 
 ;;; ---------------------------------------------------------------- gpg
 
 (secret gpg-git-signing
   :kind gpg
-  :vault "Dev/gpg-sem-git-signing"
+  :vault "Dev/GitHub/gpg"
   :fingerprint "601B77EFDFAEE1712604D66A302AE33B2F4269CB"
   :registered-at ((github-gpg-key unknown))
   :consumers (git:commit-signing)
@@ -270,7 +275,7 @@
 
 (secret gpg-maven-graphframes
   :kind gpg
-  :vault "OSS/Maven/graphframes-pgp"
+  :vault "OSS/Maven/io.graphframes/graphframes/pgp"
   :fingerprint "E8497197A13D835014C7D399A152C325DF082D33"
   :registered-at ((keyserver unknown) (github-actions-secret unknown))
   :consumers (publish:maven:graphframes)
@@ -281,7 +286,7 @@
 
 (secret gpg-maven-safetensors-spark
   :kind gpg
-  :vault "OSS/Maven/safetensors-spark-pgp"
+  :vault "OSS/Maven/io.github.semyonsinchenko/safetensors-spark/pgp"
   :fingerprint "9967FA76E3BB63AB1EFE03CE377E918F466E0CA2"
   :registered-at ((keyserver unknown) (github-actions-secret unknown))
   :consumers (publish:maven:safetensors-spark)
@@ -292,7 +297,7 @@
 
 (secret gpg-maven-spark-second-string
   :kind gpg
-  :vault "OSS/Maven/spark-second-string-pgp"
+  :vault "OSS/Maven/io.github.semyonsinchenko/spark-second-string/pgp"
   :fingerprint "8973D9350DC2C7107BC66544E1514F9FF4D6FE1F"
   :registered-at ((keyserver unknown) (github-actions-secret unknown))
   :consumers (publish:maven:spark-second-string)
@@ -303,13 +308,16 @@
 ;;; ---------------------------------------------------------------- files
 
 ;;; Maven Central: one account (login through GitHub), one user token per
-;;; namespace, each in the CI secrets (sbt-ci-release: SONATYPE_USERNAME,
-;;; SONATYPE_PASSWORD) of that namespace's repositories.  The KeePassXC entry
-;;; keeps the CI secrets backup as an attachment.
+;;; project, each in the CI secrets (sbt-ci-release: SONATYPE_USERNAME,
+;;; SONATYPE_PASSWORD) of that project's repository.  KeePassXC: one group
+;;; per project, OSS/Maven/<namespace>/<project>/, holding
+;;;   central-token  user name and password of the user token;
+;;;   pgp            the key's passphrase as the password, the armored secret
+;;;                  key export and the revocation certificate as attachments.
 
 (secret maven-central-token-graphframes
   :kind file
-  :vault "OSS/Maven/central-token-graphframes"
+  :vault "OSS/Maven/io.graphframes/graphframes/central-token"
   :registered-at ((provider "central.sonatype.com") (github-actions-secret unknown))
   :consumers (publish:maven:graphframes)
   :note "Namespace io.graphframes. The backup was a .txt in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
@@ -317,38 +325,33 @@
   :rotated unknown
   :status live)
 
-(secret maven-central-token-semyonsinchenko
+(secret maven-central-token-safetensors-spark
   :kind file
-  :vault "OSS/Maven/central-token-semyonsinchenko"
+  :vault "OSS/Maven/io.github.semyonsinchenko/safetensors-spark/central-token"
   :registered-at ((provider "central.sonatype.com") (github-actions-secret unknown))
-  :consumers (publish:maven:safetensors-spark publish:maven:spark-second-string)
-  :note "Namespace io.github.semyonsinchenko. The backups were .txt files in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
+  :consumers (publish:maven:safetensors-spark)
+  :note "Namespace io.github.semyonsinchenko. The backup was a .txt in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret maven-central-token-spark-second-string
+  :kind file
+  :vault "OSS/Maven/io.github.semyonsinchenko/spark-second-string/central-token"
+  :registered-at ((provider "central.sonatype.com") (github-actions-secret unknown))
+  :consumers (publish:maven:spark-second-string)
+  :note "Namespace io.github.semyonsinchenko. The backup was a .txt in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
   :rotate-every 90
   :rotated unknown
   :status live)
 
 (secret kitsu-auth
   :kind file
-  :file "~/.local/share/emacs/.kitsuauth"
+  :vault "Personal/KITSU_APP"
   :consumers (emacs-desktop)
-  :note "kitsu.app login of the Emacs Desktop (desktop-kitsu.el, my-desktop-kitsu-auth-file)."
-  :question "Move to KeePassXC? Emacs reads only this file for now, so it needs an integration (auth-source / Secret Service) first."
+  :note "kitsu.app login (UserName + password) of the Emacs Desktop: desktop-kitsu.el reads it through the Secret Service (my-desktop-kitsu-secret-path)."
   :rotated unknown
-  :status eval)
-
-(secret open-code-review-config
-  :kind file
-  :file "~/.opencodereview/config.json"
-  :consumers (ocr emacs-desktop)
-  :question "Does it hold an LLM API key? If so, which provider, and should ocr get it from KeePassXC (a sem-secrets wrapper) instead?"
-  :status eval)
-
-(secret rclone-config
-  :kind file
-  :file "~/.config/rclone/rclone.conf"
-  :consumers (rclone)
-  :question "Which remotes, and do they hold tokens? Move to RCLONE_CONFIG_<REMOTE>_*."
-  :status eval)
+  :status live)
 
 ;;; ---------------------------------------------------------- oauth-state
 ;;; Not stored in KeePassXC: refresh tokens are reissued on refresh.

@@ -13,13 +13,12 @@
 ;; - Trending: weekly (kitsu.app "trending now") and all-time top-N
 ;;   as a `kitsu-trending' dynamic block.
 ;;
-;; Auth: `my-desktop-kitsu-auth-file' (default ~/.emacs.d/.kitsuauth)
-;; holds two lines, "user: ..." and "password: ...".  A missing or
-;; malformed file fails fast with a clear message; there are no
-;; prompts and no anonymous fallback.  Tokens are kept in memory
-;; only (a fresh password grant on expiry; the refresh token is
-;; ignored).  The file must stay git-ignored: the module refuses to
-;; run when git tracks it and warns when it is not ignored.
+;; Auth: the login (UserName + password) comes from the KeePassXC
+;; entry `my-desktop-kitsu-secret-path' through the Secret Service
+;; (`secret-tool').  There is no credentials file: a locked database
+;; or a missing entry fails fast with a clear message, with no prompts
+;; and no anonymous fallback.  Tokens are kept in memory only (a fresh
+;; password grant on expiry; the refresh token is ignored).
 ;;
 ;; HTTP: synchronous curl subprocess (curl is a system dependency of
 ;; this config).  A custom User-Agent is REQUIRED: kitsu.io sits
@@ -48,8 +47,6 @@
 (defvar my-kitsu--token nil "Cached OAuth access token (memory only).")
 (defvar my-kitsu--token-expiry 0.0 "Expiry of `my-kitsu--token', float time.")
 (defvar my-kitsu--uid nil "Cached user id of the authenticated account.")
-(defvar my-kitsu--auth-safety :unknown
-  "Cached verdict of the git-safety check: :unknown, :ok or :tracked.")
 (defvar my-kitsu--categories nil
   "Cached alist of (SLUG . TITLE) for category completion.")
 
@@ -137,73 +134,33 @@ kitsu answers an expired token with 500, not 401."
 
 ;; Authentication -----------------------------------------------------
 
-(defun my-kitsu--check-auth-file-safety (file)
-  "Refuse git-tracked auth files; warn when not git-ignored."
-  (when (eq my-kitsu--auth-safety :tracked)
-    (user-error "Kitsu: %s is tracked by git -- run:  git rm --cached %s"
-                file file))
-  (when (eq my-kitsu--auth-safety :unknown)
-    (let* ((dir (directory-file-name (file-name-directory
-                                      (expand-file-name file))))
-           (name (file-name-nondirectory file))
-           (git (executable-find "git"))
-           (repo (and git
-                      (eq 0 (call-process git nil nil nil
-                                          "-C" dir "rev-parse" "--git-dir")))))
-      (setq my-kitsu--auth-safety
-            (cond
-             ((not repo) :ok)
-             ((eq 0 (call-process git nil nil nil
-                                  "-C" dir "ls-files" "--error-unmatch" name))
-              :tracked)
-             ((eq 0 (call-process git nil nil nil
-                                  "-C" dir "check-ignore" "-q" name))
-              :ok)
-             (t
-              (message "Kitsu: %s is NOT git-ignored -- add it to .gitignore"
-                       file)
-              :ok)))))
-  (when (eq my-kitsu--auth-safety :tracked)
-    (user-error "Kitsu: %s is tracked by git -- run:  git rm --cached %s"
-                file file)))
+(defun my-kitsu--secret-tool (&rest args)
+  "Stdout of `secret-tool' ARGS, or nil when it fails or is missing."
+  (when (executable-find "secret-tool")
+    (with-temp-buffer
+      (and (eq 0 (apply #'call-process "secret-tool" nil (list t nil) nil args))
+           (buffer-string)))))
 
-(defun my-kitsu--warn-perms (file)
-  "Warn when FILE is readable by group/others."
-  (when (/= 0 (logand (file-modes file) #o077))
-    (message "Kitsu: %s is readable by others; consider: chmod 600 %s"
-             file file)))
-
-(defun my-kitsu--read-authfile ()
-  "Return (USER . PASSWORD) from the auth file; fast-fail otherwise."
-  (let ((file (expand-file-name my-desktop-kitsu-auth-file)))
-    (unless (file-exists-p file)
-      (user-error
-       "Kitsu: auth file not found: %s (create it with two lines: \"user: ...\" and \"password: ...\")"
-       file))
-    (my-kitsu--warn-perms file)
-    (my-kitsu--check-auth-file-safety file)
-    (let (vals)
-      (with-temp-buffer
-        (insert-file-contents file)
-        (dolist (line (split-string (buffer-string) "\n" t))
-          (setq line (string-trim line))
-          (unless (or (= 0 (length line)) (eq (aref line 0) ?#))
-            (let ((pos (string-search ":" line)))
-              (unless pos
-                (user-error "Kitsu: %s: line without \"key: value\": %S"
-                            file line))
-              (push (cons (downcase (string-trim (substring line 0 pos)))
-                          (string-trim (substring line (1+ pos))))
-                    vals)))))
-      (dolist (key '("user" "password"))
-        (unless (alist-get key vals nil nil #'equal)
-          (user-error "Kitsu: %s is malformed: no \"%s: ...\" line" file key)))
-      (cons (alist-get "user" vals nil nil #'equal)
-            (alist-get "password" vals nil nil #'equal)))))
+(defun my-kitsu--credentials ()
+  "Return (USER . PASSWORD) from `my-desktop-kitsu-secret-path'.
+The password comes from `secret-tool lookup', the user name from the
+UserName attribute that KeePassXC exports (`secret-tool search')."
+  (let* ((path (or my-desktop-kitsu-secret-path
+                   (user-error "Kitsu: my-desktop-kitsu-secret-path is not set")))
+         (password (my-kitsu--secret-tool "lookup" "Path" path))
+         (details (and password (> (length password) 0)
+                       (my-kitsu--secret-tool "search" "Path" path)))
+         (user (and details
+                    (string-match "^attribute\\.UserName = \\(.+\\)$" details)
+                    (string-trim (match-string 1 details)))))
+    (unless (and user (> (length user) 0))
+      (user-error "Kitsu: no login at %s in the Secret Service (KeePassXC locked, or the entry lacks a user name or password?)"
+                  path))
+    (cons user password)))
 
 (defun my-kitsu--login ()
   "Password-grant login; store the token in memory and return it."
-  (pcase-let ((`(,user . ,password) (my-kitsu--read-authfile)))
+  (pcase-let ((`(,user . ,password) (my-kitsu--credentials)))
     (let* ((resp (my-kitsu--request
                   "POST" (concat my-desktop-kitsu-api-base "/oauth/token")
                   (json-encode `((grant_type . "password")
@@ -212,9 +169,9 @@ kitsu answers an expired token with 500, not 401."
            (status (car resp))
            (body (cdr resp)))
       (unless (and (eq status 200) (alist-get 'access_token body))
-        (user-error "Kitsu: login failed (HTTP %s): %s -- check %s"
+        (user-error "Kitsu: login failed (HTTP %s): %s -- check %s in KeePassXC"
                     status (my-kitsu--api-error body)
-                    my-desktop-kitsu-auth-file))
+                    my-desktop-kitsu-secret-path))
       (setq my-kitsu--token (alist-get 'access_token body)
             ;; ~23 days server-side; refresh 2 min early.  The
             ;; refresh_token is deliberately ignored.

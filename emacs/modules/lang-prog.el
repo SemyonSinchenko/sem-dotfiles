@@ -151,7 +151,7 @@ from PATH instead."
   :ensure t
   :mode ("README\\.md\\'" . gfm-mode)
   :init
-  (setq markdown-command "multimarkdown"))
+  (setq markdown-command "pandoc"))
 
 (use-package yaml-mode
   :ensure t)

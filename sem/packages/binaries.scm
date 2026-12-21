@@ -211,16 +211,49 @@ release.")
             (lambda* (#:key source #:allow-other-keys)
               (copy-file source "opencodereview")
               (chmod "opencodereview" #o555)))
-          (add-after 'install 'link-ocr
+          ;; bin/ocr (the npm command name) adds a default token budget
+          ;; to LLM runs: a runaway review is stopped by the budget, not
+          ;; by the bill.  Cobra takes flags after positionals, so the
+          ;; flag is appended.
+          (add-after 'install 'wrap-ocr
             (lambda _
-              (symlink "opencodereview"
-                       (string-append #$output "/bin/ocr")))))))
+              (let ((ocr (string-append #$output "/bin/ocr")))
+                (call-with-output-file ocr
+                  (lambda (port)
+                    (format port "#!~a~%real=~a~%~a"
+                            #$(file-append bash-minimal "/bin/sh")
+                            (string-append #$output "/bin/opencodereview")
+                            "\
+# Default token budget of LLM runs (review, scan):
+# OCR_MAX_TOKENS_BUDGET, unset or 0 = none.
+# An explicit --max-tokens-budget is left alone.
+budget=${OCR_MAX_TOKENS_BUDGET:-0}
+sub=
+skip=
+for a do
+  if [ -n \"$skip\" ]; then skip=; continue; fi
+  case $a in
+    --max-tokens-budget|--max-tokens-budget=*|--) budget=0 ;;
+    --color) skip=1 ;;
+    -*) ;;
+    *) [ -n \"$sub\" ] || sub=$a ;;
+  esac
+done
+case $sub:$budget in
+  review:0|r:0|scan:0) ;;
+  review:*|r:*|scan:*) exec \"$real\" \"$@\" --max-tokens-budget \"$budget\" ;;
+esac
+exec \"$real\" \"$@\"
+")))
+                (chmod ocr #o555)))))))
     (properties '((upstream-name . "open-code-review")))
     (supported-systems '("x86_64-linux"))
     (home-page "https://github.com/alibaba/open-code-review")
     (synopsis "Open Code Review CLI (static build from GitHub Releases)")
     (description "Prebuilt static open-code-review binary (@code{ocr},
-@code{opencodereview}) from the upstream release.")
+@code{opencodereview}) from the upstream release.  @code{ocr} passes
+@code{--max-tokens-budget $OCR_MAX_TOKENS_BUDGET} to @code{review} and
+@code{scan} unless the command line has its own.")
     (license license:asl2.0)))
 
 (define-public eca-bin

@@ -1,0 +1,23 @@
+{
+  "provider": "zai-plan",
+  "telemetry": {
+    "enabled": false
+  },
+  "providers": {
+    "deepseek": {
+      "api_key_cmd": "printf %s \"$DEEPSEEK_API_KEY\"",
+      "url": "https://api.deepseek.com/anthropic",
+      "protocol": "anthropic",
+      "model": "deepseek-v4-flash"
+    }
+  },
+  "custom_providers": {
+    "zai-plan": {
+      "api_key_cmd": "printf %s \"$ZAI_API_KEY\"",
+      "url": "https://api.z.ai/api/coding/paas/v4",
+      "protocol": "openai",
+      "model": "glm-5.3-flash",
+      "timeout_sec": 900
+    }
+  }
+}

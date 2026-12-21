@@ -46,6 +46,14 @@ fi
                    `(("eca/config.json"
                       ,(local-file (string-append %repo "/dotfiles/eca/config.json")
                                    "eca-config.json"))))
+   ;; open-code-review (ocr; also called by the Emacs Desktop): providers and
+   ;; models (default zai-plan, `--provider deepseek' for speed).  Each
+   ;; api_key_cmd prints a variable (ZAI_API_KEY, DEEPSEEK_API_KEY) that the
+   ;; sem-secrets wrapper of ocr exports; the file itself holds no key.
+   (simple-service 'open-code-review-config home-files-service-type
+                   `((".opencodereview/config.json"
+                      ,(local-file (string-append %repo "/dotfiles/opencodereview/config.json")
+                                   "opencodereview-config.json"))))
    ;; SearXNG settings and the quadlet's ExecStartPre (home/services.scm):
    ;; the container cannot follow links into the store, so the settings are
    ;; copied into its own directory; SEARXNG_SECRET is generated once.

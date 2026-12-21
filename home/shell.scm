@@ -126,7 +126,11 @@ fi
                      ;; cache.  Not backed up: everything can be downloaded
                      ;; again.
                      ("HF_HOME" . "$HOME/.local/share/models/huggingface")
-                     ("LLAMA_CACHE" . "$HOME/.local/share/models/llama.cpp")))
+                     ("LLAMA_CACHE" . "$HOME/.local/share/models/llama.cpp")
+                     ;; Token budget (input + output) of every `ocr review'
+                     ;; and `ocr scan' (open-code-review-bin's bin/ocr); an
+                     ;; explicit --max-tokens-budget overrides it.
+                     ("OCR_MAX_TOKENS_BUDGET" . "50000000")))
    (service home-bash-service-type
             (home-bash-configuration
              (aliases %aliases)
