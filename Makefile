@@ -26,6 +26,11 @@ SHELL := bash
 
 GUIX ?= guix
 TM := $(GUIX) time-machine -C channels.scm --
+# No offloading (see os/files/profile.d/zz-guix.sh); here too for shells
+# started before that file was in the image.
+ifeq ($(findstring --no-offload,$(GUIX_BUILD_OPTIONS)),)
+  export GUIX_BUILD_OPTIONS := $(strip $(GUIX_BUILD_OPTIONS) --no-offload)
+endif
 BUILD_NETWORK ?= host
 SNAPSHOT_DIR ?= $(HOME)/.local/state/sysconfig/os-snapshot-$(shell date +%Y%m%d-%H%M%S)
 
@@ -54,7 +59,12 @@ os-snapshot:              ## save rpm-ostree and Flatpak state (for a rollback b
 	@echo "snapshot: $(SNAPSHOT_DIR)"
 
 os-pin:                   ## pin the booted deployment (kept by every update)
-	sudo ostree admin pin 0
+	@# The index is the position in `ostree admin status'; a staged update
+	@# would be 0, so take the booted one (marked "*").
+	i=$$(ostree admin status | awk '/^[* ] [^ ]+ [0-9a-f]{64}\.[0-9]+/ { if ($$1 == "*") { print n; exit } n++ }'); \
+	[ -n "$$i" ] || { echo "os-pin: booted deployment not found" >&2; exit 1; }; \
+	echo "pinning deployment $$i (booted)"; \
+	sudo ostree admin pin "$$i"
 	sudo ostree admin status
 
 os-preflight:             ## Silverblue 45, SELinux, free space, podman

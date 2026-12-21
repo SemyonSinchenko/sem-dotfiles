@@ -8,3 +8,12 @@ elif [ -x /var/guix/profiles/per-user/root/current-guix/bin/guix ]; then
 fi
 export PATH
 export GUIX_LOCPATH="${GUIX_LOCPATH:-$HOME/.guix-home/profile/lib/locale}"
+# No offloading: there are no build machines, and the offload hook (run by
+# the daemon as User=guix-daemon) dies on getpw(): on Silverblue that
+# sysusers account is in /usr/lib/passwd (nss-altfiles), which Guix's glibc
+# does not read.  The client decides per session (it overrides
+# guix-daemon --no-offload), so the option goes to every guix command here.
+case " ${GUIX_BUILD_OPTIONS:-} " in
+  *" --no-offload "*) ;;
+  *) export GUIX_BUILD_OPTIONS="${GUIX_BUILD_OPTIONS:+$GUIX_BUILD_OPTIONS }--no-offload" ;;
+esac

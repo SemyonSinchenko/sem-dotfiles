@@ -42,7 +42,11 @@
   (manifest    emacs-profile-manifest)           ;<manifest>
   ;; Daemon socket name (server-name); "server" is the default socket,
   ;; which plain `emacsclient' uses (EDITOR, alias ec).
-  (server-name emacs-profile-server-name (default #f)))
+  (server-name emacs-profile-server-name (default #f))
+  ;; Arguments the launcher always passes before the user's, e.g. an init
+  ;; file of a non-default config.  Shell words: $HOME and ${VAR:-…}
+  ;; expand when the launcher runs.
+  (arguments   emacs-profile-arguments (default '())))
 
 ;; gulie:suppress unused-variable
 (define-record-type* <home-emacs-profiles-configuration>
@@ -81,7 +85,7 @@ profiles."
             (call-with-output-file file
               (lambda (p) (display text p)))
             (chmod file #o555))
-          (define (emacs-script name prof)
+          (define (emacs-script name prof args)
             (string-append
              "#!" sh "\n"
              "# Emacs of profile " name " (" prof ")\n"
@@ -91,7 +95,10 @@ profiles."
              "  EMACSLOADPATH=\"$SEM_EMACS_DEV_PATH:$EMACSLOADPATH\"\n"
              "fi\n"
              "export EMACSLOADPATH\n"
-             "exec " prof "/bin/emacs \"$@\"\n"))
+             "exec " prof "/bin/emacs"
+             (string-concatenate
+              (map (lambda (a) (string-append " \"" a "\"")) args))
+             " \"$@\"\n"))
           (define (client-script name prof server)
             (string-append
              "#!" sh "\n"
@@ -101,15 +108,17 @@ profiles."
           (mkdir-p bin)
           (for-each
            (lambda (entry)
-             (let ((name (car entry)) (prof (cadr entry)) (server (caddr entry)))
+             (let ((name (car entry)) (prof (cadr entry)) (server (caddr entry))
+                   (args (cadddr entry)))
                (write-script (string-append bin "/emacs-" name)
-                             (emacs-script name prof))
+                             (emacs-script name prof args))
                (write-script (string-append bin "/emacsclient-" name)
                              (client-script name prof server))))
            (list #$@(map (lambda (ep)
                            #~(list #$(emacs-profile-name ep)
                                    #$(emacs-profile->profile ep)
-                                   #$(emacs-profile-server-name ep)))
+                                   #$(emacs-profile-server-name ep)
+                                   '#$(emacs-profile-arguments ep)))
                          eps)))
           #$@(if default
                  (list #~(begin

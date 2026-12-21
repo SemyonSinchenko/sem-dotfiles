@@ -1,0 +1,7 @@
+{
+  "name": "sem-lock-prettier",
+  "private": true,
+  "dependencies": {
+    "prettier": "3.10.3"
+  }
+}

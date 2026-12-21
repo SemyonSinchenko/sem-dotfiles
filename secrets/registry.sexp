@@ -50,8 +50,10 @@
   :kind env
   :vault "AI/z-ai/ZAI_API_KEY"
   :registered-at ((provider "z.ai"))
-  :consumers (emacs-desktop run-claude run-codex run-dsh run-pa run-pi)
-  :copies ("~/.config/anythingllm-desktop/storage/.env")
+  ;; emacs-ide: the ECA server it starts (dotfiles/eca/config.json).
+  :consumers (emacs-desktop emacs-ide run-claude run-codex run-dsh run-pa run-pi)
+  :copies ("~/.config/anythingllm-desktop/storage/.env"
+           "~/.config/eca/config.json (until the reconfigure replaces it)")
   :rotate-every 90
   :rotated unknown
   :status live)
@@ -61,9 +63,9 @@
   :vault "AI/anthropic-api-helix/CLAUDE_KEY"
   :registered-at ((provider "console.anthropic.com"))
   :consumers (helix)
-  :note "The only consumer is ~/.config/helix/languages.toml; hx was last run on 2025-08-25."
+  :note "The only consumer is ~/.config/helix/languages.toml; hx was last run on 2025-08-25. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 (secret MINIMAX_API_KEY
   :kind env
@@ -72,45 +74,45 @@
   :consumers ()
   :copies ("~/.config/anythingllm-desktop/storage/.env"
            "~/.config/eca/config.json~")
-  :note "Only AnythingLLM (unused) and a backup of the eca config."
+  :note "Only AnythingLLM (unused) and a backup of the eca config. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 (secret GPT_KEY
   :kind env
   :vault "AI/openai/GPT_KEY"
   :registered-at ((provider "platform.openai.com"))
   :consumers ()
-  :note "Nowhere except .profile."
+  :note "Nowhere except .profile. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 (secret OLLAMA_API_KEY
   :kind env
   :vault "AI/ollama/OLLAMA_API_KEY"
   :registered-at ((provider "ollama.com"))
   :consumers ()
-  :note "Nowhere except .profile; ollama last appears in history on 2026-04-24."
+  :note "Nowhere except .profile; ollama last appears in history on 2026-04-24. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 (secret COPILOT_OAUTH_TOKEN
   :kind env
   :vault "AI/github-copilot/COPILOT_OAUTH_TOKEN"
   :registered-at ((provider "github.com/settings/applications"))
   :consumers ()
-  :note "Nowhere except .profile. An OAuth token in env."
+  :note "Nowhere except .profile. An OAuth token in env. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 (secret BAILIAN_CODING_PLAN_API_KEY
   :kind env
   :vault "AI/alibaba-bailian/BAILIAN_CODING_PLAN_API_KEY"
   :registered-at ((provider "bailian.console.aliyun.com"))
   :consumers ()
-  :note "Nowhere except .profile."
+  :note "Nowhere except .profile. Not needed (the human, 2026-12-21): revoke at the provider, delete the KeePassXC entry, then remove this form."
   :rotated unknown
-  :status quarantine)
+  :status revoke)
 
 ;;; ---------------------------------------------------------------- ssh
 
@@ -199,26 +201,17 @@
   :rotated "2026-12-20"
   :status live)
 
-;;; Nextcloud (Hetzner Storage Share): app password of the desktop client.
-;;; sem-nextcloud-setup (home/desktop.scm) passes it to the client once; the
-;;; client then keeps its own copy in the Secret Service (KeePassXC).
-;;; Rotation: create a new app password (Settings → Security), revoke the
-;;; old one, update this entry; the client asks to log in again.
-
-(secret NEXTCLOUD_APP_PASSWORD
-  :kind env
-  :vault "Infra/Nextcloud/desktop-app-password/NEXTCLOUD_APP_PASSWORD"
-  :registered-at ((provider "https://nx34152.your-storageshare.de/settings/user/security"))
-  :consumers (sem-nextcloud-setup secret-service:nextcloud-client)
-  :rotated "2026-12-20"
-  :status live)
+;;; Nextcloud (Hetzner Storage Share).  The desktop client logs in through
+;;; the browser (sem-nextcloud-setup, home/desktop.scm) and gets its own app
+;;; password, kept in the Secret Service (KeePassXC); no registry entry.  To
+;;; revoke it: Settings → Security → Devices & sessions.
 
 (secret NEXTCLOUD_ACCOUNT_PASSWORD
   :kind env
   :vault "Infra/Nextcloud/login-password/NEXTCLOUD_ACCOUNT_PASSWORD"
   :registered-at ((provider "https://nx34152.your-storageshare.de/login"))
   :consumers (browser:nextcloud)
-  :note "The web login of the Nextcloud account; no program gets it. Desktop clients use app passwords (NEXTCLOUD_APP_PASSWORD)."
+  :note "The web login of the Nextcloud account; no program gets it. The desktop client gets its own app password through the browser login."
   :rotated unknown
   :status live)
 
@@ -281,7 +274,7 @@
   :fingerprint "E8497197A13D835014C7D399A152C325DF082D33"
   :registered-at ((keyserver unknown) (github-actions-secret unknown))
   :consumers (publish:maven:graphframes)
-  :question "Is the key used in CI? If so, the private half is not needed on the laptop."
+  :note "Release signing key of sbt-ci-release (CI secrets PGP_SECRET, PGP_PASSPHRASE): signs io.graphframes artifacts on Maven Central (0.12.1-0.12.3, checked via .asc 2026-12-21). The laptop needs only the KeePassXC copy."
   :expires "2028-06-09"
   :rotated "2025-06-10"
   :status live)
@@ -290,40 +283,65 @@
   :kind gpg
   :vault "OSS/Maven/safetensors-spark-pgp"
   :fingerprint "9967FA76E3BB63AB1EFE03CE377E918F466E0CA2"
-  :registered-at ((keyserver unknown))
+  :registered-at ((keyserver unknown) (github-actions-secret unknown))
   :consumers (publish:maven:safetensors-spark)
+  :note "Signs io.github.semyonsinchenko:safetensors-spark-* 0.0.1-0.0.2 on Maven Central (checked via .asc 2026-12-21). The CI secrets backup has no PGP_SECRET/PGP_PASSPHRASE: the KeePassXC entry gets the key exported from the local gpg and its passphrase."
   :expires "2029-02-22"
   :rotated "2026-02-23"
   :status live)
 
-(secret gpg-sem-second-string-1
+(secret gpg-maven-spark-second-string
   :kind gpg
-  :fingerprint "3D5F3093548C313E0706857203FEF760CBFE02A6"
-  :consumers ()
-  :question "Purpose? Two sem-second-string keys were created on the same day."
-  :expires "2029-06-03"
-  :status eval)
-
-(secret gpg-sem-second-string-2
-  :kind gpg
+  :vault "OSS/Maven/spark-second-string-pgp"
   :fingerprint "8973D9350DC2C7107BC66544E1514F9FF4D6FE1F"
-  :consumers ()
-  :question "Purpose? Probably a duplicate of gpg-sem-second-string-1."
+  :registered-at ((keyserver unknown) (github-actions-secret unknown))
+  :consumers (publish:maven:spark-second-string)
+  :note "Signs io.github.semyonsinchenko:spark-second-string-* 0.0.1-0.0.2 on Maven Central (checked via .asc 2026-12-21); LONG_ID of the CI secrets backup. The PGP_SECRET of the CI secrets backup holds only the public key: the KeePassXC entry gets the key exported from the local gpg. Whether the GitHub Actions secret holds the secret key is unknown (CI secrets cannot be read back); check at the next release. PGP_PASSPHRASE of that backup is the key's passphrase (checked 2026-12-21)."
   :expires "2029-06-03"
-  :status eval)
+  :status live)
 
 ;;; ---------------------------------------------------------------- files
 
-(secret maven-central-token
+;;; Maven Central: one account (login through GitHub), one user token per
+;;; namespace, each in the CI secrets (sbt-ci-release: SONATYPE_USERNAME,
+;;; SONATYPE_PASSWORD) of that namespace's repositories.  The KeePassXC entry
+;;; keeps the CI secrets backup as an attachment.
+
+(secret maven-central-token-graphframes
   :kind file
-  :vault "OSS/Maven/central-token"
-  :registered-at ((provider "central.sonatype.com"))
-  :consumers (publish:maven)
-  :note "Currently a .txt in Backup/OSS. If that folder syncs to the cloud, reissue after moving it."
-  :question "Publishing from the laptop or from CI?"
+  :vault "OSS/Maven/central-token-graphframes"
+  :registered-at ((provider "central.sonatype.com") (github-actions-secret unknown))
+  :consumers (publish:maven:graphframes)
+  :note "Namespace io.graphframes. The backup was a .txt in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
   :rotate-every 90
   :rotated unknown
   :status live)
+
+(secret maven-central-token-semyonsinchenko
+  :kind file
+  :vault "OSS/Maven/central-token-semyonsinchenko"
+  :registered-at ((provider "central.sonatype.com") (github-actions-secret unknown))
+  :consumers (publish:maven:safetensors-spark publish:maven:spark-second-string)
+  :note "Namespace io.github.semyonsinchenko. The backups were .txt files in ~/Nextcloud/Backup/OSS (synced to the cloud): reissue after the move."
+  :rotate-every 90
+  :rotated unknown
+  :status live)
+
+(secret kitsu-auth
+  :kind file
+  :file "~/.local/share/emacs/.kitsuauth"
+  :consumers (emacs-desktop)
+  :note "kitsu.app login of the Emacs Desktop (desktop-kitsu.el, my-desktop-kitsu-auth-file)."
+  :question "Move to KeePassXC? Emacs reads only this file for now, so it needs an integration (auth-source / Secret Service) first."
+  :rotated unknown
+  :status eval)
+
+(secret open-code-review-config
+  :kind file
+  :file "~/.opencodereview/config.json"
+  :consumers (ocr emacs-desktop)
+  :question "Does it hold an LLM API key? If so, which provider, and should ocr get it from KeePassXC (a sem-secrets wrapper) instead?"
+  :status eval)
 
 (secret rclone-config
   :kind file
@@ -347,6 +365,15 @@
   :kind oauth-state
   :state-dir "~/.claude-personal"
   :consumers (agent:claude@personal)
+  :status live)
+
+;;; Generated on the machine, not a login: nothing to restore from KeePassXC.
+
+(secret SEARXNG_SECRET
+  :kind oauth-state
+  :state-dir "~/.local/state/searxng"
+  :consumers (searxng)
+  :note "searxng.env there. Signs SearXNG's own image-proxy URLs and cookies; SearXNG listens on 127.0.0.1 only and has no login. Generated on first start by sem-searxng-prepare (home/configs.scm); to rotate, delete searxng.env and restart searxng. The old ~/searxng (settings.yml, searxng.env) holds the previous keys: delete it after the move."
   :status live)
 
 ;;; Accounts of the other agents (default: every sem-dev-container agent,

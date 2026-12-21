@@ -1,0 +1,14 @@
+# SearXNG settings (quadlet searxng in home/services.scm).  The secret key
+# is not here: it comes from SEARXNG_SECRET, generated on first start into
+# ~/.local/state/searxng/searxng.env.
+# https://docs.searxng.org/admin/settings/
+
+use_default_settings: true
+
+server:
+  image_proxy: true
+
+search:
+  formats:
+    - html
+    - json

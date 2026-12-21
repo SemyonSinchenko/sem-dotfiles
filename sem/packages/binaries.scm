@@ -185,6 +185,69 @@ release.")
     (description "Prebuilt static ty binary from the upstream release.")
     (license license:expat)))
 
+(define-public open-code-review-bin
+  ;; Emacs Desktop (C-c g r) runs `ocr review'.  The npm package
+  ;; @alibaba-group/open-code-review only wraps this static Go binary, so
+  ;; the release binary is taken directly; `ocr' is its npm command name.
+  (package
+    (name "open-code-review-bin")
+    (version "1.14.17")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "alibaba/open-code-review" version
+                                "opencodereview-linux-amd64" #:tag "v~a"))
+       (file-name (string-append "opencodereview-" version))
+       (sha256
+        (base32 "0fnjahbj0k1di5rkcrkvf3yvh0z9q64qkm8gv0zadvax6q7va130"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan ''(("opencodereview" "bin/"))
+      #:strip-binaries? #f                ;hash = the release binary
+      #:phases
+      #~(modify-phases %standard-phases
+          (replace 'unpack
+            (lambda* (#:key source #:allow-other-keys)
+              (copy-file source "opencodereview")
+              (chmod "opencodereview" #o555)))
+          (add-after 'install 'link-ocr
+            (lambda _
+              (symlink "opencodereview"
+                       (string-append #$output "/bin/ocr")))))))
+    (properties '((upstream-name . "open-code-review")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/alibaba/open-code-review")
+    (synopsis "Open Code Review CLI (static build from GitHub Releases)")
+    (description "Prebuilt static open-code-review binary (@code{ocr},
+@code{opencodereview}) from the upstream release.")
+    (license license:asl2.0)))
+
+(define-public eca-bin
+  ;; ECA (Editor Code Assistant) server for eca-emacs: Emacs runs `eca
+  ;; server' from the profile instead of downloading it (eca-custom-command
+  ;; in emacs/modules/tools-ai.el).  GraalVM native image, static.
+  (package
+    (name "eca-bin")
+    (version "0.182.0")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "editor-code-assistant/eca" version
+                                "eca-native-static-linux-amd64.zip"))
+       (sha256
+        (base32 "05kh10zhbv7rd19iiz1v320xgwikh711m8by42imx8wlhpgrn955"))))
+    (build-system copy-build-system)
+    (arguments (static-binary-arguments '(("eca" "bin/"))))
+    (native-inputs (list unzip))
+    (properties '((upstream-name . "eca")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://eca.dev")
+    (synopsis "ECA server (static build from GitHub Releases)")
+    (description "Prebuilt static server of ECA (Editor Code Assistant), the
+editor-agnostic AI pair-programming protocol and server.")
+    (license license:asl2.0)))
+
 (define-public cargo-zigbuild-bin
   ;; Runs `zig' and `cargo' from PATH (zig from Guix, cargo from use-rust).
   (package
@@ -357,8 +420,11 @@ fork), needed by org-roam-lbug.")
         ("bin/hardwood_completion" "share/bash-completion/completions/hardwood")
         ("bin/hardwood_completion.zsh" "share/zsh/site-functions/_hardwood")
         ("bin/hardwood_completion.fish" "share/fish/vendor_completions.d/hardwood.fish"))
-      (list glibc zlib)
-      #:smoke-test '("bin/hardwood" "--version")))
+      (list glibc zlib)))
+    ;; No smoke test: every run first extracts the native zstd library to a
+    ;; temp file, and in the daemon's build chroot the native image's
+    ;; SecureRandom fails ("NativePRNG not available"; it reads /dev/random
+    ;; and /dev/urandom).  Outside the chroot `hardwood --version' works.
     (native-inputs (list patchelf))
     (inputs (list glibc zlib))
     (properties '((upstream-name . "hardwood-cli")))

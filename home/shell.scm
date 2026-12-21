@@ -119,7 +119,14 @@ fi
                    (list %path-profile))
    (simple-service 'sem-environment home-environment-variables-service-type
                    `(("EDITOR" . "emacsclient -nw")
-                     ("VISUAL" . "emacsclient -nw")))
+                     ("VISUAL" . "emacsclient -nw")
+                     ;; One place for model weights, so each tool does not
+                     ;; download its own copy: Hugging Face (transformers,
+                     ;; huggingface_hub, llama.cpp -hf) and llama.cpp's
+                     ;; cache.  Not backed up: everything can be downloaded
+                     ;; again.
+                     ("HF_HOME" . "$HOME/.local/share/models/huggingface")
+                     ("LLAMA_CACHE" . "$HOME/.local/share/models/llama.cpp")))
    (service home-bash-service-type
             (home-bash-configuration
              (aliases %aliases)

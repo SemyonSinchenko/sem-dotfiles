@@ -52,7 +52,10 @@
       ;; Formerly rpm-ostree layers of the host; the OS image does not carry
       ;; them, so they come from here.
       "zstd" "openssl" "perl" "netcat-openbsd" "protobuf" "asciidoc"
-      "gnuplot" "mupdf" "nethack"
+      "gnuplot" "nethack"
+      ;; Archives, graphs, media, sync, sound (also run by Emacs: nov,
+      ;; dired-rsync, dbx graphs, telega, the pomodoro bell)
+      "zip" "unzip" "graphviz" "ffmpeg" "rsync" "alsa-utils"
       ;; Formerly cargo install; usbutils (lsusb -t) replaces usbtree
       "macchina" "usbutils"
       ;; Common Lisp: the compiler Nyxt is built with (sem/packages/nyxt.scm),
@@ -69,8 +72,11 @@
          hardwood-cli-bin aider sem-kdbx-check
          hugo-bin ruff-bin cargo-zigbuild-bin mdbook
          ;; Emacs runs these: ty (eglot, Python), markitdown and
-         ;; trafilatura (desktop-ai)
-         ty-bin markitdown trafilatura)))
+         ;; trafilatura (desktop-ai), prettier (apheleia: JSON, YAML),
+         ;; ocr (open-code-review, C-c g r; also in the shell)
+         ty-bin markitdown trafilatura prettier open-code-review-bin
+         ;; orgnote-cli: OrgNote sync of the Emacs Desktop
+         orgnote-cli)))
 
 (define (dconf-branch name)
   ;; dconf/org-gnome-desktop-interface.ini → /org/gnome/desktop/interface/

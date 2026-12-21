@@ -12,3 +12,9 @@ Removed during migration:
   (certificate, id, addresses): credentials, not stored in the
   repository;
 - `org-gnome-desktop-wm-keybindings` — empty dump.
+
+Edited by hand:
+- `org-gnome-settings-daemon-plugins-media-keys`: Super+E and Super+W run
+  the launchers `emacs-ide` and `emacs-desktop` (`home/emacs.scm`) through
+  `sh -lc`, so that `~/.profile` (Guix PATH, sem-secrets wrappers that give
+  `emacs-desktop` its keys) applies whatever environment GNOME has.

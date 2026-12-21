@@ -14,11 +14,16 @@
 
 (define %bin "%h/.guix-home/profile/bin")
 
+;; State of all Emacsen (history, databases, chats, eln-cache, custom.el);
+;; the config in ~/.emacs.d is code only.  Same directory as in
+;; emacs/early-init.el, which the daemons skip (-q).
+(define %emacs-state-dir "%h/.local/share/emacs")
+
 (define (emacs-daemon profile socket init description)
   ;; NB: record fields (name ...) are visible as variables in later fields,
   ;; so the parameter is not called name.
   ;; -q: don't load ~/.emacs.d/init.el; the profile config is an explicit
-  ;; --load.
+  ;; --load.  --init-directory: state goes to %emacs-state-dir.
   (systemd-unit
     (name (string-append "emacs-" profile ".service"))
     (sections
@@ -34,7 +39,8 @@
                               (string->symbol (string-append "emacs-" profile)))
                              (string-append "%h/" %wrapper-dir)
                              %bin)
-                         "/emacs-" profile " -q --fg-daemon="
+                         "/emacs-" profile " -q --init-directory="
+                         %emacs-state-dir " --fg-daemon="
                          socket " --load %h/.emacs.d/" init))
         ;; PATH for the wrapper (looks up the real launcher) and Emacs processes.
         ("Environment" . "PATH=%h/.guix-home/profile/bin:/usr/local/bin:/usr/bin:/bin")
@@ -52,25 +58,54 @@
   (list
    (emacs-daemon "minimal" "server" "minimal-editor-init.el"
                  "Emacs daemon (minimal editor, socket server)")
-   (emacs-daemon "desktop" "desktop" "desktop-init.el"
-                 "Emacs daemon (Desktop, socket desktop)")
-   ;; SearXNG: the contents of the old searxng.container were not captured
-   ;; (only its size, 459 bytes); the values below are GUESSED from the
-   ;; image docs; check against the host.
+   ;; Daily copy of the Emacs state to ~/Nextcloud/Backup/emacs (the script
+   ;; and its allowlist: home/emacs.scm).  The service only runs from the
+   ;; timer, so it is not enabled itself.
+   (systemd-unit
+     (name "emacs-backup.service")
+     (enable? #f)
+     (sections
+      `(("Unit" ("Description" . "Copy the Emacs state to Nextcloud"))
+        ("Service"
+         ("Type" . "oneshot")
+         ("ExecStart" . "%h/.local/libexec/sem-emacs-backup")))))
+   (systemd-unit
+     (name "emacs-backup.timer")
+     (sections
+      '(("Unit" ("Description" . "Daily copy of the Emacs state"))
+        ("Timer" ("OnCalendar" . "daily")
+                 ("Persistent" . "true"))
+        ("Install" ("WantedBy" . "timers.target")))))
+   ;; SearXNG: search for the Emacs Desktop (my-desktop-ai-searxng-url in
+   ;; emacs/desktop-config.el) and for the agents' containers, on
+   ;; 127.0.0.1:7331 only.  sem-searxng-prepare (home/configs.scm) copies
+   ;; dotfiles/searxng/settings.yml next to the state (the container cannot
+   ;; follow links into the store) and generates SEARXNG_SECRET on first
+   ;; start: it only signs SearXNG's own image-proxy URLs and cookies and
+   ;; never leaves the machine (registry entry SEARXNG_SECRET).
    (quadlet
      (name "searxng")
      (sections
-      '(("Unit" ("Description" . "SearXNG metasearch"))
+      '(("Unit" ("Description" . "SearXNG metasearch engine (rootless podman)")
+                ("Wants" . "network-online.target")
+                ("After" . "network-online.target"))
         ("Container"
-         ("Image" . "docker.io/searxng/searxng:latest")
+         ("Image" . "ghcr.io/searxng/searxng:latest")
          ("ContainerName" . "searxng")
-         ("PublishPort" . "127.0.0.1:8888:8080")
-         ("Volume" . "%h/.config/searxng:/etc/searxng:Z")
+         ("PublishPort" . "127.0.0.1:7331:8080")
+         ("Volume" . "%h/.local/state/searxng/config:/etc/searxng:z")
+         ("Volume" . "%h/.local/state/searxng/data:/var/cache/searxng:z")
+         ("EnvironmentFile" . "%h/.local/state/searxng/searxng.env")
+         ("Environment" . "SEARXNG_BASE_URL=http://127.0.0.1:7331/")
+         ("Environment" . "SEARXNG_LIMITER=false")
          ("AutoUpdate" . "registry"))
-        ;; the volume source must exist (VM, fresh ~: "statfs ...: no such
-        ;; file or directory" -> start-limit-hit)
-        ("Service" ("ExecStartPre" . "/usr/bin/mkdir -p %h/.config/searxng")
-                   ("Restart" . "on-failure"))
+        ("Service"
+         ;; Directories, settings copy, SEARXNG_SECRET (home/configs.scm)
+         ("ExecStartPre" . "%h/.local/libexec/sem-searxng-prepare")
+         ("Restart" . "always")
+         ("RestartSec" . "5")
+         ;; the first start pulls the image
+         ("TimeoutStartSec" . "300"))
         ("Install" ("WantedBy" . "default.target")))))
    ;; memos: migrated from memos.service (podman generate systemd); values
    ;; taken from there: image, port 5230, volume ~/.memos.

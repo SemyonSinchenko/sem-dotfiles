@@ -1,0 +1,44 @@
+{
+  "$schema": "https://eca.dev/config.json",
+  "providers": {
+    "zai": {
+      "api": "anthropic",
+      "url": "https://api.z.ai/api/anthropic",
+      "key": "${env:ZAI_API_KEY}",
+      "models": {
+        "GLM-5.4": {},
+        "GLM-5.3-Flash": {}
+      }
+    }
+  },
+  "defaultModel": "zai/GLM-5.3-Flash",
+  "rewrite": {
+    "model": "zai/GLM-5.3-Flash"
+  },
+  "completion": {
+    "model": "zai/GLM-5.3-Flash"
+  },
+  "toolCall": {
+    "approval": {
+      "byDefault": "ask",
+      "allow": {
+        "eca__directory_tree": {},
+        "eca__read_file": {},
+        "eca__grep": {},
+        "eca__preview_file_change": {},
+        "eca__editor_diagnostics": {}
+      },
+      "ask": {},
+      "deny": {}
+    },
+    "readFile": {
+      "maxLines": 2000
+    },
+    "shellCommand": {
+      "summaryMaxLength": 30
+    }
+  },
+  "plugins": {
+    "install": ["superpowers"]
+  }
+}

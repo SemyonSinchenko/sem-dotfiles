@@ -47,6 +47,53 @@ tree is laid out from package-lock.json, and every tarball is verified
 against the integrity value in the lockfile.")
     (license license:asl2.0)))
 
+(define-public prettier
+  ;; Emacs (apheleia) formats JSON and YAML with it.
+  (package
+    (name "prettier")
+    (version "3.10.3")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (npm-app-builder
+            (npm-lock-sources (string-append %lock-root
+                                             "/prettier/package-lock.json"))
+            "prettier"
+            '(("prettier" . "bin/prettier.cjs")))))
+    (inputs (list node-lts))
+    (home-page "https://prettier.io")
+    (synopsis "Opinionated code formatter (npm, by package-lock.json)")
+    (description "Prettier formats JavaScript, JSON, YAML, Markdown and other
+languages.  The npm tree is laid out from package-lock.json, and every
+tarball is verified against the integrity value in the lockfile.")
+    (license license:expat)))
+
+(define-public orgnote-cli
+  ;; Emacs Desktop syncs OrgNote with it (desktop-org.el).  The lockfile
+  ;; also pulls sqlite3 (a native addon built by an install script) and a
+  ;; rollup native binary; the bundled dist/index.js uses neither, so they
+  ;; stay unbuilt.
+  (package
+    (name "orgnote-cli")
+    (version "0.65.0")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (npm-app-builder
+            (npm-lock-sources (string-append %lock-root
+                                             "/orgnote-cli/package-lock.json"))
+            "orgnote-cli"
+            '(("orgnote-cli" . "dist/index.js")))))
+    (inputs (list node-lts))
+    (home-page "https://github.com/Artawower/orgnote/tree/master/orgnote-cli")
+    (synopsis "OrgNote sync client (npm, by package-lock.json)")
+    (description "Command-line client of OrgNote: syncs Org files with the
+OrgNote server.  The npm tree is laid out from package-lock.json, and every
+tarball is verified against the integrity value in the lockfile.")
+    (license license:expat)))
+
 ;;; -------------------------------------------------------------- python
 
 (define-public aider

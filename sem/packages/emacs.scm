@@ -413,31 +413,6 @@ Packaged in the sem channel; not in the main Guix channel.")
 Packaged in the sem channel; not in the main Guix channel.")
       (license license:gpl3+)))
 
-(define-public emacs-wakatime-mode
-(let ((commit "14c6e5f9e45be9276c1deaaac8f375fb1472408f")
-        (revision "0"))
-    (package
-      (name "emacs-wakatime-mode")
-      (version (git-version "0" revision commit))
-      (source
-       (origin
-         (method git-fetch)
-         (uri (git-reference
-               (url "https://github.com/wakatime/wakatime-mode")
-               (commit commit)))
-         (file-name (git-file-name name version))
-         (sha256 (base32 "1y1hg3gv6c6dkhvafkzbcwhgsdjvizydbvny4wg2hn4sq085iyvy"))))
-      (build-system emacs-build-system)
-      (arguments (list #:tests? #f
-                       ;; "bin/%s" in the elisp is a template, not a path
-                       #:phases #~(modify-phases %standard-phases
-                                    (delete 'patch-el-files))))
-      (home-page "https://github.com/wakatime/wakatime-mode")
-      (synopsis "WakaTime time tracking")
-      (description "WakaTime time tracking.
-Packaged in the sem channel; not in the main Guix channel.")
-      (license license:bsd-3))))
-
 (define-public emacs-yasnippet-capf
 (let ((commit "f53c42a996b86fc95b96bdc2deeb58581f48c666")
         (revision "0"))

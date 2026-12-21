@@ -1,0 +1,7 @@
+{
+  "name": "sem-lock-orgnote-cli",
+  "private": true,
+  "dependencies": {
+    "orgnote-cli": "0.65.0"
+  }
+}
