@@ -199,17 +199,19 @@ the launcher and removes the containers by label."
       (user-error "ACP: unknown harness %s" choice))
     (setq my-dsh-acp--last-harness harness)))
 
-(defun my-dsh-acp--make-client (buffer harness &optional extra-args)
+(defun my-dsh-acp--make-client (buffer harness &optional extra-args command)
   "Create the ACP client of HARNESS for BUFFER.
 The launcher owns the container, project directory and environment,
 so no environment variables are injected here.  EXTRA-ARGS are
 launcher options (e.g. --role, --outbox); they go right after the
 program name, before the configured arguments, so they stay
-launcher-side even when the configured command contains `--'."
+launcher-side even when the configured command contains `--'.
+COMMAND, a list of strings, replaces the harness's configured command
+\(the launch menu passes its `sem-agent-run' command line)."
   (unless buffer
     (error "Missing required argument: :buffer"))
   (my-dsh-acp--require-agent-shell)
-  (let ((command (my-dsh-acp--harness-command harness))
+  (let ((command (or command (my-dsh-acp--harness-command harness)))
         ;; The launcher already owns the container; a global command
         ;; prefix would wrap it a second time.
         (agent-shell-command-prefix nil))
@@ -241,14 +243,15 @@ must precede the options scoped to it)."
     merged))
 
 (defun my-dsh-acp--agent-config (harness &optional extra-args buffer-name
-                                         config-options)
+                                         config-options command)
   "Return the agent-shell configuration for HARNESS.
 It starts from the stock agent-shell config of that agent (welcome
 art, icon and session meta), but gets its own identifier, buffer
 name, prompt and client maker.  EXTRA-ARGS are passed to the
 launcher (see `my-dsh-acp--make-client'); BUFFER-NAME replaces the
 harness name as the agent-shell buffer name; CONFIG-OPTIONS override
-the harness's default ACP config options (e.g. its model)."
+the harness's default ACP config options (e.g. its model); COMMAND
+replaces the harness's command."
   (my-dsh-acp--require-agent-shell)
   (let* ((name (my-dsh-acp--harness-name harness))
          (prompt (concat name "> "))
@@ -262,7 +265,8 @@ the harness's default ACP config options (e.g. its model)."
           (alist-get :shell-prompt config) prompt
           (alist-get :shell-prompt-regexp config) (regexp-quote prompt)
           (alist-get :client-maker config)
-          (lambda (buffer) (my-dsh-acp--make-client buffer harness extra-args))
+          (lambda (buffer)
+            (my-dsh-acp--make-client buffer harness extra-args command))
           (alist-get :default-config-options config)
           (lambda () (my-dsh-acp--merge-options (symbol-value options-var)
                                                 config-options))
@@ -355,13 +359,16 @@ Do not prompt when only one harness runs in ROOT."
     (persp-add-buffer buffer))
   (pop-to-buffer buffer))
 
-(defun my-dsh-acp--start (root harness &optional session-id)
+(defun my-dsh-acp--start (root harness &optional session-id command
+                                 buffer-name)
   "Start a HARNESS agent-shell for ROOT in a new session.
-With SESSION-ID, resume that session instead."
+With SESSION-ID, resume that session instead.  COMMAND replaces the
+harness's command and BUFFER-NAME its buffer name (see
+`my-dsh-acp--agent-config')."
   (setq session-id (and session-id
                          (not (string-empty-p (string-trim session-id)))
                          (string-trim session-id)))
-  (let ((command (my-dsh-acp--harness-command harness))
+  (let ((command (or command (my-dsh-acp--harness-command harness)))
         (var (my-dsh-acp--harness-get harness :command-var)))
     (unless (and (consp command) (stringp (car command)))
       (user-error "ACP: `%s' must be a non-empty list of strings" var))
@@ -382,7 +389,8 @@ With SESSION-ID, resume that session instead."
         (agent-shell-session-strategy 'new))
     (condition-case err
         (let ((buffer (agent-shell-start
-                       :config (my-dsh-acp--agent-config harness)
+                       :config (my-dsh-acp--agent-config
+                                harness nil buffer-name nil command)
                        :session-id session-id)))
           (when (buffer-live-p buffer)
             (my-dsh-acp--focus buffer))

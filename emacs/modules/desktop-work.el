@@ -11,10 +11,11 @@
 ;;   :BRANCH:   feature/lbug-query
 ;;   :PR:       https://github.com/.../pull/42
 ;;   :CREATED:  [2026-12-02 Wed 10:15]
-;;   :END:
 ;;   A free note: what this is, what it waits for.
+;;   :LAUNCH:   (:agent "claude@work" :isolation podman :secrets nil ...)
+;;   :END:
 ;;   ** Sessions
-;;   - [2026-12-02 Wed 10:16] [[acp:claude:bd5f...][Claude: Add roam_query ...]]
+;;   - [2026-12-02 Wed 10:16] [[acp:claude@work/podman:bd5f...][Claude: ...]]
 ;;
 ;; The state is the TODO keyword (`my-desktop-work-states'); the note
 ;; and the state are yours, the rest is filled in:
@@ -31,7 +32,15 @@
 ;;   (a resume) is left where it is.  The link label becomes the first
 ;;   prompt after the first turn.
 ;; - `my-work-attach' (C-c a d w a) files an existing session by hand.
-;; - `acp:HARNESS:ID' links resume their session in the item's project.
+;; - `acp:ACCOUNT/ISOLATION:ID' links (a launch of the C-c a d r menu)
+;;   resume their session with the same account and isolation: the
+;;   session lives in that account's state.  The secrets, SSH keys and
+;;   mounts come from the item's :LAUNCH: (the last launch filed under
+;;   it, names only) when it has the same account and isolation, else
+;;   the account's own secrets.  Older `acp:HARNESS:ID' links resume
+;;   with the harness's configured command.
+;; - A new session for an item opens the launch menu with the item's
+;;   :LAUNCH:; a different account or isolation is a new session.
 ;;
 ;; `my-work-list' (C-c a d w w) is the dashboard: state, project,
 ;; branch, sessions (with the live sign of a running shell), last
@@ -50,6 +59,7 @@
 (require 'transient)
 (require 'desktop-config-defs)
 (require 'desktop-dsh-acp)
+(require 'desktop-agent-launch)
 
 (declare-function agent-shell-buffers "agent-shell" ())
 (declare-function agent-shell-session-id "agent-shell" t)
@@ -145,6 +155,28 @@ Only with `my-desktop-work-fetch-pr' and the GitHub CLI."
   (let ((harness (intern-soft name)))
     (and harness (assq harness my-dsh-acp--harnesses) harness)))
 
+(defun my-work--link-session (name id &optional label)
+  "Session plist of an `acp:NAME:ID' link, or nil when NAME is unknown.
+NAME is a harness, or ACCOUNT/ISOLATION for a launch-menu session;
+the plist has :harness, :id, :label and, for the latter, :account
+and :isolation."
+  (if (string-match "\\`\\([a-z][a-z0-9-]*\\)@[a-z][a-z0-9-]*/\\(podman\\|guix\\|none\\)\\'"
+                    name)
+      (let ((tool (match-string 1 name))
+            (account (substring name 0 (match-beginning 2)))
+            (isolation (intern (match-string 2 name))))
+        (when-let* ((harness (my-work--harness tool)))
+          (list :harness harness :id id :label label
+                :account (substring account 0 -1) :isolation isolation)))
+    (when-let* ((harness (my-work--harness name)))
+      (list :harness harness :id id :label label))))
+
+(defun my-work--link-name (buffer harness)
+  "Link name of the session of shell BUFFER of HARNESS."
+  (if-let* ((spec (buffer-local-value 'my-agent-launch-spec buffer)))
+      (format "%s/%s" (plist-get spec :agent) (plist-get spec :isolation))
+    (symbol-name harness)))
+
 ;; ------------------------------------------------------------------
 ;; The work file
 ;; ------------------------------------------------------------------
@@ -185,7 +217,7 @@ one with the user's unsaved edits is left for them to save."
 
 (defconst my-work--link-regexp
   "\\[\\[acp:\\([^]:]+\\):\\([^]]+\\)\\]\\(?:\\[\\([^]]*\\)\\]\\)?\\]"
-  "An `acp:HARNESS:ID' link: group 1 harness, 2 id, 3 label.")
+  "An `acp:NAME:ID' link: group 1 name, 2 id, 3 label.")
 
 (defun my-work--note ()
   "Return the first body line of the item at point, or nil."
@@ -205,18 +237,26 @@ one with the user's unsaved edits is left for them to save."
 
 (defun my-work--sessions-at-point ()
   "Return the session links of the item at point, oldest first.
-Each is a plist with :harness, :id and :label."
+Each is a plist, see `my-work--link-session'."
   (save-excursion
     (org-back-to-heading t)
     (let ((end (save-excursion (org-end-of-subtree t t) (point)))
           sessions)
       (while (re-search-forward my-work--link-regexp end t)
-        (when-let* ((harness (my-work--harness (match-string-no-properties 1))))
-          (push (list :harness harness
-                      :id (match-string-no-properties 2)
-                      :label (match-string-no-properties 3))
-                sessions)))
+        (when-let* ((session (my-work--link-session
+                              (match-string-no-properties 1)
+                              (match-string-no-properties 2)
+                              (match-string-no-properties 3))))
+          (push session sessions)))
       (nreverse sessions))))
+
+(defun my-work--read-launch (text)
+  "The launch preset plist stored as TEXT in :LAUNCH:, or nil.
+Read as data and accepted only when it is a safe preset."
+  (when text
+    (let ((plist (ignore-errors (car (read-from-string text)))))
+      (when (my-agent-launch--preset-safe-p (cons "item" plist))
+        plist))))
 
 (defun my-work--item-at-point ()
   "Return the work item whose heading is at point, or nil.
@@ -235,6 +275,8 @@ An item needs :PROJECT: and :BRANCH:; one without an :ID: gets one."
             :branch branch
             :pr (my-work--nonempty (org-entry-get nil "PR"))
             :note (my-work--note)
+            :launch (my-work--read-launch
+                     (my-work--nonempty (org-entry-get nil "LAUNCH")))
             :sessions (my-work--sessions-at-point)))))
 
 (defun my-work--items ()
@@ -295,16 +337,22 @@ The \"** Sessions\" heading is created on the first session."
     (end-of-line)
     (insert "\n" line)))
 
-(defun my-work--add-session (item-id harness session-id label)
-  "File SESSION-ID of HARNESS under item ITEM-ID with LABEL.
-Return non-nil when added, nil when the item already lists it."
+(defun my-work--add-session (item-id name session-id label &optional launch)
+  "File SESSION-ID under item ITEM-ID with LABEL, as an `acp:NAME:' link.
+With LAUNCH, a launch state, store it (names only) as the item's
+:LAUNCH:.  Return non-nil when added, nil when the item already lists
+the session."
   (my-work--with-file
     (my-work--goto-item item-id)
     (unless (seq-some (lambda (session)
                         (equal (plist-get session :id) session-id))
                       (my-work--sessions-at-point))
+      (when launch
+        (org-entry-put nil "LAUNCH"
+                       (prin1-to-string
+                        (cdr (my-agent-launch--state-to-preset nil launch)))))
       (my-work--insert-session-line
-       (my-work--session-line harness session-id label))
+       (my-work--session-line name session-id label))
       t)))
 
 (defun my-work--set-session-label (session-id label)
@@ -350,8 +398,12 @@ current branch.  Return the item, or nil."
                          (my-work--item-for root branch items)))))
           (cond
            (item
-            (my-work--add-session (plist-get item :id) harness session-id
-                                  (my-work--placeholder-label harness))
+            (my-work--add-session (plist-get item :id)
+                                  (my-work--link-name buffer harness)
+                                  session-id
+                                  (my-work--placeholder-label harness)
+                                  (buffer-local-value 'my-agent-launch-spec
+                                                      buffer))
             (setq my-work-id (plist-get item :id)
                   my-work--needs-title t)
             (message "Work: session filed under \"%s\""
@@ -457,26 +509,63 @@ replace it? "
       (user-error "Work: the %s agent is still running"
                   (my-dsh-acp--harness-name harness)))))
 
+(defun my-work--launch-state (item &optional session)
+  "Launch state for ITEM: its :LAUNCH: in its project.
+With SESSION (from an ACCOUNT/ISOLATION link), the state must have
+that account and isolation; when :LAUNCH: has others, the account
+gets only its own secrets."
+  (let* ((root (plist-get item :project))
+         (launch (plist-get item :launch))
+         (state (and launch (my-agent-launch--state-from-preset
+                             root (cons nil launch)))))
+    (cond
+     ((null session) state)
+     ((and state
+           (equal (plist-get state :agent) (plist-get session :account))
+           (eq (plist-get state :isolation) (plist-get session :isolation)))
+      state)
+     (t (plist-put (my-agent-launch--default-state
+                    root (plist-get session :account))
+                   :isolation (plist-get session :isolation))))))
+
+(defun my-work--on-launch (buffer state)
+  "Tie the shell BUFFER of a launch to the work item of STATE, if any."
+  (when-let* ((id (plist-get state :work-id)))
+    (with-current-buffer buffer
+      (setq my-work-id id))))
+
+(add-hook 'my-agent-launch-started-functions #'my-work--on-launch)
+
 (defun my-work--start-session (item)
-  "Start a new agent session for ITEM in its project."
+  "Start a new agent session for ITEM: the launch menu, set up from
+the item's last launch (or the project's)."
   (my-work--enter item)
   (let* ((root (plist-get item :project))
-         (harness (my-dsh-acp--read-harness "Agent for this work: ")))
-    (my-work--free-shell root harness)
-    (let ((buffer (my-dsh-acp--start root harness)))
-      (when (buffer-live-p buffer)
-        (with-current-buffer buffer
-          (setq my-work-id (plist-get item :id))))
-      buffer)))
+         (state (or (my-work--launch-state item)
+                    (my-agent-launch--initial-state root))))
+    (let ((my-agent-launch--initial
+           (plist-put (plist-put state :root root)
+                      :work-id (plist-get item :id))))
+      (call-interactively #'my-agent-launch))))
 
 (defun my-work--resume (item session)
-  "Resume SESSION (a plist with :harness and :id) of ITEM."
+  "Resume SESSION (a plist, see `my-work--link-session') of ITEM."
   (my-work--enter item)
   (let ((root (plist-get item :project))
         (harness (plist-get session :harness))
         (session-id (plist-get session :id)))
     (my-work--free-shell root harness session-id)
-    (my-dsh-acp--resume root harness session-id)))
+    (if (not (plist-get session :account))
+        (my-dsh-acp--resume root harness session-id)
+      (if-let* ((shell (my-dsh-acp--project-shell root harness))
+                ((equal (ignore-errors
+                          (agent-shell-session-id :shell-buffer shell))
+                        session-id)))
+          (my-dsh-acp--focus shell)
+        (my-agent-launch-run
+         (plist-put (my-work--launch-state item session)
+                    :work-id (plist-get item :id))
+         session-id)))))
 
 (defun my-work--read-session (item prompt)
   "Read one of ITEM's sessions with PROMPT, newest first."
@@ -500,22 +589,29 @@ replace it? "
 ;; ------------------------------------------------------------------
 
 (defun my-work--follow-link (path _arg)
-  "Resume the `acp:HARNESS:ID' session of PATH.
+  "Resume the `acp:NAME:ID' session of PATH (see `my-work--link-session').
 Inside a work item, in its project and branch; elsewhere, in the
 current project."
   (unless (string-match "\\`\\([^:]+\\):\\(.+\\)\\'" path)
     (user-error "Work: bad acp link %s" path))
-  (let* ((harness (or (my-work--harness (match-string 1 path))
+  (let* ((session (or (my-work--link-session (match-string 1 path)
+                                              (match-string 2 path))
                       (user-error "Work: unknown harness in %s" path)))
-         (session (list :harness harness :id (match-string 2 path)))
+         (harness (plist-get session :harness))
          (project (my-work--nonempty (org-entry-get nil "PROJECT" t)))
          (branch (my-work--nonempty (org-entry-get nil "BRANCH" t))))
     (if (and project branch)
         (my-work--resume (list :project (my-work--root project)
                                :branch branch)
                          session)
-      (my-dsh-acp--resume (my-dsh-acp--project-root) harness
-                          (plist-get session :id)))))
+      (let ((root (my-dsh-acp--project-root)))
+        (if (plist-get session :account)
+            (my-agent-launch-run
+             (plist-put (my-agent-launch--default-state
+                         root (plist-get session :account))
+                        :isolation (plist-get session :isolation))
+             (plist-get session :id))
+          (my-dsh-acp--resume root harness (plist-get session :id)))))))
 
 (org-link-set-parameters "acp" :follow #'my-work--follow-link)
 

@@ -1105,6 +1105,13 @@ is the default of a project without a saved launch or preset."
   :type '(repeat string)
   :group 'my-desktop)
 
+(defcustom my-desktop-agent-launch-command "sem-agent-run"
+  "Program that starts a launch of the menu (`C-c a d r').
+sysconfig's agents/sem-agent-run: it reads the secrets from KeePassXC
+and runs the agent in the chosen isolation."
+  :type 'string
+  :group 'my-desktop)
+
 (defcustom my-desktop-agent-launch-default-isolation 'podman
   "Isolation of a new launch in the launch menu (`C-c a d r').
 podman: a sem-dev-container launcher; guix: guix shell --container

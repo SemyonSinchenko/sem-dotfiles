@@ -92,7 +92,6 @@ Unknown keys are read and ignored, so the schema can grow without code changes.
 
 * wrappers that hand keys to a process via `secret-tool lookup Path /<vault>`
   and `unset` all other env secrets;
-* `~/.config/sem-dev-container/env/<launcher>.list` — variable **names only**;
 * `~/.config/sem-dev-container/accounts.tsv` — account → state directory;
 * `~/.config/git/config` (`includeIf`) and `~/.config/git/keys/*.inc`;
 * `~/.ssh/config` and `~/.ssh/keys/*.pub`.

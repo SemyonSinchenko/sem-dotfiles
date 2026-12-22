@@ -21,7 +21,6 @@
   #:use-module (srfi srfi-1)
   #:export (wrapped-consumers
             wrapper-script
-            container-env-list
             git-include-files
             git-config-includes
             ssh-config
@@ -128,18 +127,6 @@ right after the header."
            rclone))
      "unset v\n"
      "exec \"$real\" \"$@\"\n")))
-
-;;; ------------------------------------------------------ dev containers
-
-(define (container-env-list secrets launcher)
-  "Names of the variables that launcher LAUNCHER (run-claude, ...) passes
-into the container.  No values."
-  (string-append
-   "# " (symbol->string launcher) ": variables for the container (names only).\n"
-   "# Generated from secrets/registry.sexp.\n"
-   (string-concatenate
-    (map (lambda (e) (string-append (car e) "\n"))
-         (env-exports-for-consumer secrets launcher)))))
 
 ;;; ----------------------------------------------------------------- git
 

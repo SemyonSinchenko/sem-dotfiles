@@ -8,13 +8,14 @@
 ;;; Generated:
 ;;; - ~/.local/lib/sem-secrets/bin/<command>  — consumer wrappers
 ;;;   (emacs-desktop, run-claude, rclone, ...) and <agent>@<profile>;
-;;; - ~/.config/sem-dev-container/env/<launcher>.list — variable names;
 ;;; - ~/.config/sem-dev-container/accounts.tsv — account -> directory;
 ;;; - ~/.config/git/config (includeIf) + ~/.config/git/keys/*.inc;
 ;;; - ~/.gnupg/gpg-agent.conf: commit signing with the GPG key of the
 ;;;   registry entry gpg-git-signing;
 ;;; - ~/.ssh/config (a copy, see ssh-config-activation), ~/.ssh/keys/*.pub;
-;;; - activation: account state directories (0700) + static files in them.
+;;; - activation: account state directories (0700) + static files in them;
+;;; - sem-agent-run in the profile: the agent launcher of the Emacs launch
+;;;   menu (agents/sem-agent-run), with a Python that has secretstorage.
 ;;; Removing a form from the registry -> after `home build' the key is gone
 ;;; from all consumers.
 
@@ -22,6 +23,15 @@
   #:use-module (gnu home services)
   #:use-module (gnu home services gnupg)
   #:use-module ((gnu packages gnupg) #:select (gnupg pinentry-gnome3))
+  #:use-module ((gnu packages bash) #:select (bash-minimal))
+  #:use-module ((gnu packages python) #:select (python))
+  #:use-module ((gnu packages python-crypto) #:select (python-secretstorage))
+  #:use-module (guix packages)
+  #:use-module (guix profiles)
+  #:use-module (guix build-system trivial)
+  #:use-module ((gnu packages) #:select (specifications->packages))
+  #:use-module ((sem packages binaries) #:select (claude-agent-acp-bin))
+  #:use-module ((guix utils) #:select (version-major+minor))
   #:use-module (guix gexp)
   #:use-module (srfi srfi-1)
   #:use-module (ice-9 match)
@@ -155,16 +165,83 @@
         %accounts)))
 
 (define (container-files)
-  (cons
-   (list ".config/sem-dev-container/accounts.tsv"
-         (plain-file "accounts.tsv" (accounts-tsv)))
-   (filter-map (lambda (c)
-                 (and (string-prefix? "run-" (symbol->string c))
-                      (list (string-append ".config/sem-dev-container/env/"
-                                           (symbol->string c) ".list")
-                            (plain-file (string-append (symbol->string c) ".list")
-                                        (container-env-list %registry c)))))
-               (wrapped-consumers %registry))))
+  ;; The launchers get secrets only from sem-agent-run (`--env NAME'), so
+  ;; the account table is all they read.
+  (list (list ".config/sem-dev-container/accounts.tsv"
+              (plain-file "accounts.tsv" (accounts-tsv)))))
+
+;;; ---------------------------------------------------- sem-agent-run
+
+(define %agent-run-python
+  ;; Python plus secretstorage and what it propagates, as one profile, so
+  ;; one GUIX_PYTHONPATH entry covers them all.
+  (profile
+   (name "sem-agent-run-python")
+   (content (packages->manifest (list python python-secretstorage)))))
+
+(define %agent-guix-tools
+  ;; What an agent gets in `guix shell --container' besides its own tool:
+  ;; a shell and the usual command-line tools, git and ssh for the
+  ;; project, CA certificates.  openssh from Guix is fine there: the
+  ;; container has no Fedora /etc/ssh with its crypto-policies.
+  '("bash" "coreutils" "findutils" "grep" "sed" "gawk" "diffutils" "patch"
+    "tar" "gzip" "xz" "which" "less" "procps" "git-minimal" "openssh"
+    "ripgrep" "nss-certs" "python"))
+
+(define %agent-guix-profiles
+  ;; tool -> profile of its guix isolation (sem-agent-run --isolation guix).
+  `(("claude" . ,(profile
+                  (name "agent-claude")
+                  (content (packages->manifest
+                            (cons claude-agent-acp-bin
+                                  (specifications->packages
+                                   %agent-guix-tools))))))))
+
+(define sem-agent-run
+  (package
+    (name "sem-agent-run")
+    (version "0")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list
+      #:modules '((guix build utils))
+      #:builder
+      #~(begin
+          (use-modules (guix build utils))
+          (let ((bin (string-append #$output "/bin"))
+                (lib (string-append #$output "/libexec")))
+            (mkdir-p bin)
+            (mkdir-p lib)
+            (copy-file #$(local-file (string-append %repo "/agents/sem-agent-run")
+                                     "sem-agent-run")
+                       (string-append lib "/sem-agent-run"))
+            (call-with-output-file (string-append bin "/sem-agent-run")
+              (lambda (port)
+                (format port
+                        (string-append
+                         "#!~a~%"
+                         "export SEM_AGENT_GUIX_PROFILES=~a~%"
+                         "GUIX_PYTHONPATH=~a/lib/python~a/site-packages \\~%"
+                         "  exec ~a/bin/python3 ~a/sem-agent-run \"$@\"~%")
+                        #$(file-append bash-minimal "/bin/sh")
+                        (string-join
+                         (list #$@(map (match-lambda
+                                         ((tool . prof)
+                                          #~(string-append #$tool "=" #$prof)))
+                                       %agent-guix-profiles))
+                         ":")
+                        #$%agent-run-python
+                        #$(version-major+minor (package-version python))
+                        #$%agent-run-python
+                        lib)))
+            (chmod (string-append bin "/sem-agent-run") #o555)))))
+    (home-page #f)
+    (synopsis "Start an ACP agent with the secrets of one launch")
+    (description "Reads the given KeePassXC entries over the Secret Service,
+puts them into the agent's environment or a per-launch ssh-agent, and
+starts the agent in a dev container or on the host.")
+    (license #f)))
 
 (define %git-signing-key
   ;; Commits are signed with the existing maintainer key (registry:
@@ -238,6 +315,8 @@
                            (git-files) (ssh-files)))
    (simple-service 'sem-agent-accounts home-activation-service-type
                    (accounts-activation))
+   (simple-service 'sem-agent-run home-profile-service-type
+                   (list sem-agent-run))
    (simple-service 'sem-ssh-config home-activation-service-type
                    (ssh-config-activation))
    ;; The passphrase prompt is pinentry-gnome3 with libsecret: tick

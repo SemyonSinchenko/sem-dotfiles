@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""sem-agent-run: start an ACP agent with only the secrets it was given.
+
+    sem-agent-run --account TOOL@PROFILE --isolation podman|none|guix
+                  [--root DIR] [--secret VAR=VAULT]... [--ssh VAULT]...
+                  [--mount DIR[:ro|:rw]]... [--dry-run] [-- AGENT-ARGS...]
+
+VAULT is a KeePassXC entry path relative to the Secret Service group
+(the `:vault' of secrets/registry.sexp).  The caller (the Emacs launch
+menu) passes names and paths only; the values are read here, over one
+Secret Service connection, so KeePassXC asks once and lists every entry
+the launch wants.
+
+  --secret VAR=VAULT  the entry's secret becomes variable VAR of the agent.
+  --ssh VAULT         the entry's secret is an OpenSSH private key (an
+                      attachment named FDO_SECRETS_DATA: that is what the
+                      Secret Service returns instead of the password).  The
+                      keys go into a fresh ssh-agent of this launch; the
+                      agent sees its socket only, never the key.  A copy
+                      of ~/.ssh/known_hosts goes next to the socket and is
+                      mounted read-only (podman): ~/.ssh itself is never
+                      mounted, so SELinux never relabels it.
+  --mount DIR[:MODE]  an extra host directory (podman, guix; ro by default).
+
+Isolation:
+  podman  run-TOOL --acp of sem-dev-container, with --account PROFILE.
+  none    the ACP adapter on the host, with the account's state directory
+          (~/.config/sem-dev-container/accounts.tsv).
+  guix    guix shell --container on the host store, from the tool's
+          profile built by sysconfig (SEM_AGENT_GUIX_PROFILES, set by the
+          installed wrapper): the project shared read-write (its .git
+          read-only), the account's state directory, the extra mounts,
+          the ssh-agent socket; only the launch's variables get in.
+          --with-guix adds the host's guix: the daemon socket, the whole
+          store (read-only) and ~/.cache/guix, so the agent can build
+          through the pin (it can then build anything in the store).
+
+The agent's environment is built from an allowlist of the caller's
+variables plus the given secrets: nothing else leaks in.  The consumer
+wrappers directory is dropped from PATH, so their registry secrets are
+not added behind the caller's back.
+"""
+
+from __future__ import annotations
+
+import argparse
+import ctypes
+import os
+import re
+import shlex
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+PROG = "sem-agent-run"
+
+# tool -> (sem-dev-container launcher, ACP command on the host)
+TOOLS = {
+    "claude": ("run-claude", ["claude-agent-acp"]),
+    "codex": ("run-codex", ["codex-acp"]),
+    "dsh": ("run-dsh", ["dsh", "--profile", "acp"]),
+}
+
+ACCOUNTS_FILE = Path(".config/sem-dev-container/accounts.tsv")
+WRAPPER_DIR = Path(".local/lib/sem-secrets/bin")
+
+# tool -> extra variables of a guix launch; PROFILE is the tool's profile.
+GUIX_TOOL_ENV = {
+    "claude": {"CLAUDE_CODE_EXECUTABLE": "{profile}/bin/claude",
+               "DISABLE_AUTOUPDATER": "1"},
+}
+GUIX_PROFILES_VAR = "SEM_AGENT_GUIX_PROFILES"
+GUIX_STORE = "/gnu/store"
+GUIX_SOCKET = "/var/guix/daemon-socket/socket"
+GUIX_CACHE = Path(".cache/guix")
+
+# Variables of the caller that the agent may inherit.
+KEEP_ENV = {
+    "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TERM", "TZ",
+    "TMPDIR", "XDG_RUNTIME_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME",
+    "XDG_CACHE_HOME", "XDG_STATE_HOME", "SSL_CERT_DIR", "SSL_CERT_FILE",
+    "GIT_SSL_CAINFO", "GUIX_LOCPATH", "SEARXNG_URL",
+}
+KEEP_ENV_PREFIXES = ("LC_", "CONTAINERS_")
+
+VAR_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+VAULT_RE = re.compile(r"^[^/\s][^\s]*$")
+ACCOUNT_RE = re.compile(r"^([a-z][a-z0-9-]*)@([a-z][a-z0-9-]*)$")
+SSH_SOCK_NAME = "agent.sock"
+KNOWN_HOSTS = Path(".ssh/known_hosts")
+
+
+def die(msg: str, code: int = 2) -> None:
+    print(f"{PROG}: {msg}", file=sys.stderr, flush=True)
+    sys.exit(code)
+
+
+# ------------------------------------------------------------ arguments
+
+@dataclass
+class Launch:
+    tool: str
+    profile: str
+    isolation: str
+    root: Path
+    secrets: list[tuple[str, str]] = field(default_factory=list)
+    ssh: list[str] = field(default_factory=list)
+    mounts: list[tuple[Path, str]] = field(default_factory=list)
+    agent_args: list[str] = field(default_factory=list)
+    dry_run: bool = False
+    with_guix: bool = False
+    guix_profiles: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def account(self) -> str:
+        return f"{self.tool}@{self.profile}"
+
+
+def parse_secret(spec: str) -> tuple[str, str]:
+    var, sep, vault = spec.partition("=")
+    if not sep or not VAR_RE.match(var) or not VAULT_RE.match(vault):
+        raise argparse.ArgumentTypeError(f"expected VAR=VAULT, got {spec!r}")
+    return var, vault
+
+
+def parse_vault(spec: str) -> str:
+    if not VAULT_RE.match(spec):
+        raise argparse.ArgumentTypeError(f"not a vault path: {spec!r}")
+    return spec
+
+
+def parse_mount(spec: str) -> tuple[Path, str]:
+    path, mode = spec, "ro"
+    head, sep, tail = spec.rpartition(":")
+    if sep and tail in ("ro", "rw"):
+        path, mode = head, tail
+    if not path:
+        raise argparse.ArgumentTypeError(f"empty mount: {spec!r}")
+    return Path(path).expanduser(), mode
+
+
+def parse_args(argv: list[str] | None) -> Launch:
+    p = argparse.ArgumentParser(prog=PROG, description=__doc__.split("\n\n")[0])
+    p.add_argument("--account", required=True, metavar="TOOL@PROFILE")
+    p.add_argument("--isolation", required=True,
+                   choices=("podman", "none", "guix"))
+    p.add_argument("--root", metavar="DIR", default=None,
+                   help="project directory (default: the current one)")
+    p.add_argument("--secret", action="append", default=[], type=parse_secret,
+                   metavar="VAR=VAULT")
+    p.add_argument("--ssh", action="append", default=[], type=parse_vault,
+                   metavar="VAULT")
+    p.add_argument("--mount", action="append", default=[], type=parse_mount,
+                   metavar="DIR[:ro|:rw]")
+    p.add_argument("--dry-run", action="store_true",
+                   help="print the command and variable names; read nothing")
+    p.add_argument("--with-guix", action="store_true",
+                   help="guix isolation: give the agent the host's guix "
+                        "(daemon socket, store, ~/.cache/guix)")
+    p.add_argument("agent_args", nargs="*", metavar="ARG")
+    a = p.parse_args(argv)
+
+    m = ACCOUNT_RE.match(a.account)
+    if not m:
+        p.error(f"invalid --account {a.account!r}")
+    tool, profile = m.groups()
+    if tool not in TOOLS:
+        p.error(f"unknown tool {tool!r}; known: {', '.join(sorted(TOOLS))}")
+    variables = [v for v, _ in a.secret]
+    dups = sorted({v for v in variables if variables.count(v) > 1})
+    if dups:
+        p.error(f"variable given twice: {', '.join(dups)}")
+    if len(set(a.ssh)) != len(a.ssh):
+        p.error("an SSH key is given twice")
+    root = Path(a.root).expanduser() if a.root else Path.cwd()
+    root = root.resolve()
+    if not root.is_dir():
+        p.error(f"--root {root} is not a directory")
+    if a.with_guix and a.isolation != "guix":
+        p.error("--with-guix needs --isolation guix")
+    if a.mount and a.isolation == "none":
+        p.error("--mount means nothing with --isolation none")
+    return Launch(tool=tool, profile=profile, isolation=a.isolation, root=root,
+                  secrets=a.secret, ssh=a.ssh, mounts=a.mount,
+                  agent_args=a.agent_args, dry_run=a.dry_run,
+                  with_guix=a.with_guix)
+
+
+# ------------------------------------------------------------ environment
+
+def clean_path(path: str, home: Path) -> str:
+    """PATH without the consumer wrappers directory."""
+    wrappers = str(home / WRAPPER_DIR)
+    return os.pathsep.join(d for d in path.split(os.pathsep)
+                           if d and os.path.normpath(d) != wrappers)
+
+
+def base_env(environ: dict[str, str], home: Path) -> dict[str, str]:
+    env = {k: v for k, v in environ.items()
+           if k in KEEP_ENV or k.startswith(KEEP_ENV_PREFIXES)}
+    env["PATH"] = clean_path(environ.get("PATH", os.defpath), home)
+    return env
+
+
+def read_account(home: Path, account: str) -> tuple[Path, str | None]:
+    """State directory and its variable for ACCOUNT, from accounts.tsv."""
+    table = home / ACCOUNTS_FILE
+    try:
+        lines = table.read_text(encoding="utf-8").splitlines()
+    except OSError as exc:
+        die(f"cannot read {table} (generated by sysconfig): {exc}")
+    for line in lines:
+        fields = line.split("\t")
+        if line.startswith("#") or len(fields) < 4 or fields[0] != account:
+            continue
+        raw = fields[2]
+        if raw.startswith("$HOME/"):
+            raw = str(home / raw[len("$HOME/"):])
+        elif raw.startswith("~/"):
+            raw = str(home / raw[2:])
+        return Path(raw), (None if fields[3] == "-" else fields[3])
+    die(f"unknown account {account} in {table}")
+    raise AssertionError
+
+
+# ------------------------------------------------------------ commands
+
+def copy_known_hosts(home: Path, rundir: Path) -> Path | None:
+    """A copy of ~/.ssh/known_hosts in RUNDIR, or None when there is none."""
+    src = home / KNOWN_HOSTS
+    if not src.is_file():
+        return None
+    dst = rundir / "known_hosts"
+    shutil.copyfile(src, dst)
+    dst.chmod(0o644)
+    return dst
+
+
+def command(launch: Launch, env: dict[str, str], home: Path,
+            ssh_sock: Path | None,
+            known_hosts: Path | None = None) -> tuple[list[str], dict[str, str]]:
+    """The agent command line and the extra variables (no secrets)."""
+    launcher, acp = TOOLS[launch.tool]
+    if launch.isolation == "podman":
+        exe = shutil.which(launcher, path=env["PATH"])
+        if not exe:
+            die(f"{launcher} not found on PATH (sem-dev-container)", 127)
+        argv = [exe, "--acp", "--account", launch.profile]
+        for var, _ in launch.secrets:
+            argv += ["--env", var]
+        for path, mode in launch.mounts:
+            argv += ["--volume", f"{path}:{mode}"]
+        if ssh_sock:
+            argv += ["--ssh-agent", str(ssh_sock)]
+        if known_hosts:
+            argv += ["--known-hosts", str(known_hosts)]
+        if launch.agent_args:
+            argv += ["--", *launch.agent_args]
+        return argv, {}
+    if launch.isolation == "none":
+        exe = shutil.which(acp[0], path=env["PATH"])
+        if not exe:
+            die(f"{acp[0]} not found on PATH (the host ACP adapter of "
+                f"{launch.tool})", 127)
+        extra = {"SEM_AGENT_ACCOUNT": launch.account}
+        state, var = read_account(home, launch.account)
+        if var:
+            extra[var] = str(state)
+        if ssh_sock:
+            extra["SSH_AUTH_SOCK"] = str(ssh_sock)
+        return [exe, *acp[1:], *launch.agent_args], extra
+    return guix_command(launch, env, home, ssh_sock, known_hosts)
+
+
+def guix_profiles(environ: dict[str, str]) -> dict[str, str]:
+    """TOOL -> profile, from "claude=/gnu/store/...:dsh=/gnu/store/..."."""
+    out = {}
+    for item in environ.get(GUIX_PROFILES_VAR, "").split(":"):
+        tool, sep, path = item.partition("=")
+        if sep and tool and path:
+            out[tool] = path
+    return out
+
+
+def guix_command(launch: Launch, env: dict[str, str], home: Path,
+                 ssh_sock: Path | None,
+                 known_hosts: Path | None) -> tuple[list[str], dict[str, str]]:
+    profile = launch.guix_profiles.get(launch.tool)
+    if not profile:
+        die(f"no guix profile for {launch.tool} (${GUIX_PROFILES_VAR}); "
+            "only the tools packaged in sysconfig can run in guix")
+    exe = shutil.which("guix", path=env["PATH"])
+    if not exe:
+        die("guix not found on PATH", 127)
+    _, acp = TOOLS[launch.tool]
+    state, var = read_account(home, launch.account)
+    certs = f"{profile}/etc/ssl/certs"
+    extra = {"SEM_AGENT_ACCOUNT": launch.account,
+             "SSL_CERT_DIR": certs,
+             "SSL_CERT_FILE": f"{certs}/ca-certificates.crt",
+             "GIT_SSL_CAINFO": f"{certs}/ca-certificates.crt"}
+    for k, v in GUIX_TOOL_ENV.get(launch.tool, {}).items():
+        extra[k] = v.format(profile=profile)
+    # The current directory (the project) is shared by guix shell itself.
+    argv = [exe, "shell", "--container", "--network",
+            f"--profile={profile}"]
+    if var:
+        extra[var] = str(state)
+        argv.append(f"--share={state}")
+    git = launch.root / ".git"
+    if git.exists():
+        argv.append(f"--expose={git}")
+    for path, mode in launch.mounts:
+        argv.append(f"--{'share' if mode == 'rw' else 'expose'}={path}")
+    if ssh_sock:
+        extra["SSH_AUTH_SOCK"] = str(ssh_sock)
+        argv.append(f"--share={ssh_sock.parent}")
+    if known_hosts:
+        argv.append(f"--expose={known_hosts}={home / KNOWN_HOSTS}")
+    inner = [*acp, *launch.agent_args]
+    if launch.with_guix:
+        # The host's guix client lives in the store: with the whole store
+        # visible, its bin/ only has to be on PATH (guix shell sets PATH
+        # to the profile, so `env' puts it in front).
+        client = Path(exe).resolve()
+        if not str(client).startswith(GUIX_STORE + "/"):
+            die(f"--with-guix: {exe} does not resolve into {GUIX_STORE}")
+        cache = home / GUIX_CACHE
+        cache.mkdir(parents=True, exist_ok=True)
+        argv += [f"--expose={GUIX_STORE}", f"--expose={GUIX_SOCKET}",
+                 f"--share={cache}"]
+        inner = ["env", f"PATH={client.parent}:{profile}/bin", *inner]
+    names = sorted(set(extra) | {v for v, _ in launch.secrets} |
+                   {"LANG", "TERM"})
+    argv += [f"--preserve=^{n}$" for n in names]
+    argv += ["--", *inner]
+    return argv, extra
+
+
+# ------------------------------------------------------------ secrets
+
+class SecretError(Exception):
+    pass
+
+
+def fetch_secrets(vaults: list[str]) -> dict[str, bytes]:
+    """VAULT -> secret, read over one Secret Service connection.
+
+    Every item is unlocked in one request, so KeePassXC shows one dialog
+    with all the entries this launch asks for."""
+    if not vaults:
+        return {}
+    try:
+        import secretstorage
+        from secretstorage import exceptions as ss_exc
+    except ImportError as exc:
+        raise SecretError(f"python secretstorage is missing: {exc}")
+    try:
+        conn = secretstorage.dbus_init()
+    except Exception as exc:  # no session bus
+        raise SecretError(f"no Secret Service: {exc}")
+    try:
+        def find(vault: str):
+            return list(secretstorage.search_items(conn, {"Path": "/" + vault}))
+
+        found = {v: find(v) for v in vaults}
+        if any(not items for items in found.values()):
+            # A locked database hides its items: unlock it, search again.
+            for coll in secretstorage.get_all_collections(conn):
+                if coll.is_locked():
+                    coll.unlock()
+            found = {v: find(v) for v in vaults}
+        missing = [v for v, items in found.items() if not items]
+        if missing:
+            raise SecretError("no entry for " + ", ".join(missing) +
+                              " (not under the Secret Service group, or the "
+                              "database is locked)")
+        many = [v for v, items in found.items() if len(items) > 1]
+        if many:
+            raise SecretError("more than one entry for " + ", ".join(many))
+        items = {v: found[v][0] for v in vaults}
+        locked = [it for it in items.values() if it.is_locked()]
+        if locked:
+            from secretstorage.util import unlock_objects
+            if unlock_objects(conn, [it.item_path for it in locked]):
+                raise SecretError("access was denied in KeePassXC")
+        out = {}
+        for vault, item in items.items():
+            try:
+                out[vault] = item.get_secret()
+            except ss_exc.LockedException:
+                raise SecretError(f"access to {vault} was denied")
+        return out
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+# ------------------------------------------------------------ ssh-agent
+
+PR_SET_PDEATHSIG = 1
+
+
+def die_with_parent() -> None:
+    """preexec_fn: the child gets SIGTERM when this launcher dies."""
+    try:
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+    except Exception:
+        pass
+
+
+def start_ssh_agent(rundir: Path, keys: dict[str, bytes]) -> tuple[subprocess.Popen, Path]:
+    """A fresh ssh-agent on RUNDIR/agent.sock with KEYS loaded."""
+    sock = rundir / SSH_SOCK_NAME
+    agent_exe = shutil.which("ssh-agent")
+    add_exe = shutil.which("ssh-add")
+    if not agent_exe or not add_exe:
+        raise SecretError("ssh-agent/ssh-add not found on PATH")
+    agent = subprocess.Popen([agent_exe, "-D", "-a", str(sock)],
+                             stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL,
+                             stderr=subprocess.PIPE,
+                             preexec_fn=die_with_parent)
+    deadline = time.monotonic() + 5
+    while not (sock.exists() and stat.S_ISSOCK(sock.stat().st_mode)):
+        if agent.poll() is not None or time.monotonic() > deadline:
+            agent.kill()
+            raise SecretError("ssh-agent did not start")
+        time.sleep(0.02)
+    env = {"PATH": os.environ.get("PATH", os.defpath), "SSH_AUTH_SOCK": str(sock)}
+    for vault, key in keys.items():
+        if not key.endswith(b"\n"):
+            key += b"\n"
+        r = subprocess.run([add_exe, "-q", "-"], input=key, env=env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if r.returncode != 0:
+            agent.kill()
+            raise SecretError(f"ssh-add refused {vault} (not an unencrypted "
+                              "OpenSSH private key in FDO_SECRETS_DATA?)")
+    return agent, sock
+
+
+# ------------------------------------------------------------ main
+
+def run(launch: Launch, environ: dict[str, str], home: Path) -> int:
+    env = base_env(environ, home)
+    launch.guix_profiles = guix_profiles(environ)
+
+    if launch.dry_run:
+        rundir = Path("$XDG_RUNTIME_DIR/sem-agent-XXXX")
+        sock = rundir / SSH_SOCK_NAME if launch.ssh else None
+        hosts = (rundir / "known_hosts"
+                 if launch.ssh and launch.isolation in ("podman", "guix")
+                 and (home / KNOWN_HOSTS).is_file() else None)
+        argv, extra = command(launch, env, home, sock, hosts)
+        print("cd " + shlex.quote(str(launch.root)))
+        print(" ".join(shlex.quote(a) for a in argv))
+        for k, v in sorted(extra.items()):
+            print(f"env {k}={v}")
+        for var, vault in launch.secrets:
+            print(f"env {var} <- {vault}")
+        for vault in launch.ssh:
+            print(f"ssh-agent <- {vault}")
+        return 0
+
+    try:
+        values = fetch_secrets([v for _, v in launch.secrets] + launch.ssh)
+    except SecretError as exc:
+        die(str(exc), 1)
+
+    agent = None
+    rundir = None
+    sock = None
+    hosts = None
+    try:
+        if launch.ssh:
+            base = environ.get("XDG_RUNTIME_DIR") or None
+            rundir = Path(tempfile.mkdtemp(prefix="sem-agent-", dir=base))
+            try:
+                agent, sock = start_ssh_agent(
+                    rundir, {v: values[v] for v in launch.ssh})
+            except SecretError as exc:
+                die(str(exc), 1)
+            if launch.isolation in ("podman", "guix"):
+                hosts = copy_known_hosts(home, rundir)
+        argv, extra = command(launch, env, home, sock, hosts)
+        env.update(extra)
+        for var, vault in launch.secrets:
+            env[var] = values[vault].decode("utf-8")
+        values.clear()
+
+        if agent is None:
+            os.chdir(launch.root)
+            try:
+                os.execve(argv[0], argv, env)
+            except OSError as exc:
+                die(f"cannot execute {argv[0]}: {exc}", 127)
+
+        # The ssh-agent must outlive the agent and die with it: stay the
+        # parent, pass signals on, clean up at the end.
+        child = subprocess.Popen(argv, env=env, cwd=launch.root,
+                                 preexec_fn=die_with_parent)
+        env.clear()
+
+        def forward(signum, _frame):
+            try:
+                child.send_signal(signum)
+            except ProcessLookupError:
+                pass
+
+        for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(s, forward)
+        code = child.wait()
+        return code if code >= 0 else 128 - code
+    finally:
+        if agent is not None:
+            agent.terminate()
+            try:
+                agent.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                agent.kill()
+        if rundir is not None:
+            shutil.rmtree(rundir, ignore_errors=True)
+
+
+def main(argv: list[str] | None = None) -> int:
+    return run(parse_args(argv), dict(os.environ), Path.home())
+
+
+if __name__ == "__main__":
+    sys.exit(main())

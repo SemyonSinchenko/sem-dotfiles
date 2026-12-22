@@ -221,9 +221,11 @@ Always include `lexical-binding: t` at the top of every file.
     t telegram); `C-c K` - kitsu prefix (d dashboard, s search, t
     trending), bound only when `desktop-kitsu' is loaded;
     `C-c a` - AI prefix (a chat; d ACP agents menu, DSH, Claude or Codex
-    [r launch menu (desktop-agent-launch.el: account, isolation,
-    registry secrets, SSH keys, mounts, .dir-locals.el presets; a
-    prototype, RET shows the plan), p run/focus (asks the harness,
+    [r launch menu (desktop-agent-launch.el: account, isolation (g:
+    the host's guix inside a guix isolation),
+    registry secrets, SSH keys, mounts, .dir-locals.el presets; RET
+    starts it through sysconfig's sem-agent-run, d shows the command
+    and its --dry-run), p run/focus (asks the harness,
     always a new session), o resume
     by session ID, l list project sessions, s search project
     transcripts, k kill, R restart, n clear buffer, f send a file;

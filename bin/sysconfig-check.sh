@@ -16,6 +16,7 @@
 #   lint       guix lint of the sem channel, offline              ~11 s
 #   container  guix home container smoke test                     ~10 s
 #   ert        ERT for sem-secrets.el (tests/sem-secrets/run.sh)  ~4 s
+#   agentrun   agents/sem-agent-run: tests/agent-run (a throwaway keyring)
 #   kdbx       bin/sem-kdbx-check: its tests on a throwaway KDBX, and
 #              its reader over secrets/registry.sexp              ~10 s
 #   gulie      Guile linter (.gulie.sexp, bin/gulie-run) over the
@@ -62,7 +63,7 @@ esac
 have_guix() {
   [ "${SEM_GUIX:-}" = host ] || command -v guix >/dev/null && return 0
   echo "sysconfig-check: guix not found. To commit without the Guix checks:" >&2
-  echo "  SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,guile-lint git commit …" >&2
+  echo "  SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,agent-run,guile-lint git commit …" >&2
   return 1
 }
 G=(guix time-machine -C channels.scm --)
@@ -111,6 +112,16 @@ step_kdbx() {
   local out rc
   out=$("${G[@]}" shell python python-pykeepass -- sh -c \
         'python3 -I tests/kdbx-check/test_sem_kdbx_check.py && python3 -I bin/sem-kdbx-check list >/dev/null' 2>&1); rc=$?
+  [ "$rc" = 0 ] || printf '%s\n' "$out" | quiet | tail -25
+  return $rc
+}
+
+step_agentrun() {
+  have_guix || return 1
+  # Unit tests, plus a launch over a throwaway gnome-keyring Secret Service.
+  local out rc
+  out=$("${G[@]}" shell python python-secretstorage dbus gnome-keyring openssh -- \
+        python3 -I -m unittest discover -s tests/agent-run 2>&1); rc=$?
   [ "$rc" = 0 ] || printf '%s\n' "$out" | quiet | tail -25
   return $rc
 }
@@ -185,8 +196,8 @@ step_flags() {
 if [ $# -gt 0 ]; then
   s=$1; shift
   case $s in
-    build|lint|container|ert|kdbx|gulie|flags) "step_$s" "$@"; exit $? ;;
-    *) echo "sysconfig-check: unknown step $s (build|lint|container|ert|kdbx|gulie|flags)" >&2; exit 2 ;;
+    build|lint|container|ert|kdbx|agentrun|gulie|flags) "step_$s" "$@"; exit $? ;;
+    *) echo "sysconfig-check: unknown step $s (build|lint|container|ert|kdbx|agentrun|gulie|flags)" >&2; exit 2 ;;
   esac
 fi
 

@@ -382,6 +382,68 @@ libstdc++ from the store.")
 store.")
     (license (list license:asl2.0 license:expat))))
 
+;;; ------------------------------------------------------------- agents
+
+(define-public claude-agent-acp-bin
+  ;; The ACP adapter of Claude Code for Emacs agent-shell, with the Claude
+  ;; Code CLI it drives (the release ships both; this `claude' is 2.1.347).
+  ;; Both are Bun single-file executables: their code sits after the ELF
+  ;; image.  Only the interpreter is changed: --set-rpath rewrites the file
+  ;; and `claude' then dies with SIGSEGV.  No RUNPATH is needed: the store
+  ;; glibc's loader finds libc, libm, libdl, libpthread and librt in its
+  ;; own directory.
+  (package
+    (name "claude-agent-acp-bin")
+    (version "0.118.1")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "agentclientprotocol/claude-agent-acp" version
+                                "claude-agent-acp-linux-x64.tar.gz"
+                                #:tag "v~a"))
+       (sha256
+        (base32 "1lv8np30w5yinvv6pgpnfzgihmn9p0lpvgqlmjrf5d6hk37qfg40"))))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan ''(("claude-agent-acp" "bin/") ("claude" "bin/"))
+      #:strip-binaries? #f              ;the code is appended to the ELF
+      #:validate-runpath? #f            ;no RUNPATH on purpose, see above
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'set-interpreter
+            (lambda* (#:key inputs outputs #:allow-other-keys)
+              (let ((ld (search-input-file inputs "lib/ld-linux-x86-64.so.2")))
+                (for-each (lambda (f)
+                            (invoke "patchelf" "--set-interpreter" ld
+                                    (string-append (assoc-ref outputs "out")
+                                                   "/bin/" f)))
+                          '("claude-agent-acp" "claude")))))
+          (add-after 'set-interpreter 'smoke-test
+            (lambda* (#:key outputs #:allow-other-keys)
+              ;; `claude --version' writes its state under $HOME.
+              (setenv "HOME" (getcwd))
+              (for-each (lambda (f)
+                          (invoke (string-append (assoc-ref outputs "out")
+                                                 "/bin/" f)
+                                  "--version"))
+                        '("claude-agent-acp" "claude")))))))
+    (native-inputs (list patchelf))
+    (inputs (list glibc))
+    (properties '((upstream-name . "claude-agent-acp")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/agentclientprotocol/claude-agent-acp")
+    (synopsis "Claude Code ACP adapter and CLI (Bun builds from GitHub Releases)")
+    (description "Prebuilt @code{claude-agent-acp}, the Agent Client Protocol
+adapter of Claude Code, together with the @code{claude} CLI of the same
+release, relinked to the store glibc loader.")
+    ;; The adapter is Apache 2.0; the bundled Claude Code CLI is
+    ;; proprietary (Anthropic's commercial terms).
+    (license (list license:asl2.0
+                   (license:non-copyleft
+                    "https://www.anthropic.com/legal/commercial-terms"
+                    "Claude Code: proprietary")))))
+
 ;;; ----------------------------------------------------- CLIs for Emacs
 
 (define-public databricks-cli-bin

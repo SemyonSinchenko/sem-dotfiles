@@ -6,7 +6,7 @@
 # sem/packages/binaries.scm, pre-commit from Guix; home/home.scm); Guix runs
 # through the pin in channels.scm.  Each Guix hook runs only when a staged
 # file concerns it; with a warm store all of them together take ~35 s.
-# Without Guix on the machine: SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,guile-lint
+# Without Guix on the machine: SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,agent-run,guile-lint
 #
 # Stages:
 #   pre-commit — what goes into the commit (staged), on the host at `git commit`;
@@ -131,6 +131,14 @@ repos:
         language: script
         pass_filenames: false
         files: ^(channels\.scm|bin/sem-kdbx-check|tests/kdbx-check/|secrets/(registry\.sexp|value-hashes\.tsv))$
+
+      # agents/sem-agent-run: unit tests and a launch over a throwaway keyring.
+      - id: agent-run
+        name: sem-agent-run (tests)
+        entry: bin/sysconfig-check.sh agentrun
+        language: script
+        pass_filenames: false
+        files: ^(channels\.scm|agents/sem-agent-run|tests/agent-run/)
 
       # Guile linter over the staged modules; a change to its config, runner
       # or recipe, or to the pin, checks every module.

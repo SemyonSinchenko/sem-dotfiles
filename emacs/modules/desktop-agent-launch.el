@@ -8,6 +8,9 @@
 ;;              (TOOL@PROFILE, as in sysconfig's agents/accounts.scm).
 ;;   Isolation  podman (a sem-dev-container launcher), guix (guix shell
 ;;              --container on the host store) or none (the host).
+;;   Guix inside  guix isolation only: the agent also gets the host's
+;;              guix (daemon socket, the store read-only, ~/.cache/guix),
+;;              e.g. for an agent that builds sysconfig through its pin.
 ;;   Secrets    env secrets from the sysconfig registry
 ;;              (secrets/registry.sexp, read with `sem-secrets').  The
 ;;              account starts with its own: the env secrets whose
@@ -25,10 +28,21 @@
 ;; hold registry names and variable names, never values or vault paths:
 ;; the registry stays the one source of truth.
 ;;
-;; STATUS: the menu is a UI prototype.  Launching only shows the plan
-;; (the command, variable names and mounts) in a buffer; no agent
-;; starts and no secret value is read.  The old harness prompt stays on
-;; `C-c a d p' (`my-dsh-acp-open').
+;; RET starts the agent through `sem-agent-run' (sysconfig's
+;; agents/sem-agent-run, installed by its home configuration).  Emacs
+;; passes it names and KeePassXC paths only; the launcher reads the
+;; values over the Secret Service (KeePassXC lists the entries and asks
+;; once), loads the SSH keys into an ssh-agent of that launch, and runs
+;; the sem-dev-container launcher (podman) or the host ACP adapter
+;; (none), or `guix shell --container' with the tool's profile built
+;; by sysconfig (guix; only claude so far).  `d' shows the
+;; command and the launcher's --dry-run without starting anything.
+;;
+;; The shell keeps its launch in `my-agent-launch-spec';
+;; `my-agent-launch-started-functions' lets desktop-work.el file it.
+;; `my-agent-launch-run' starts or resumes a session from a state
+;; without the menu.  The old harness prompt stays on `C-c a d p'
+;; (`my-dsh-acp-open').
 
 ;;; Code:
 
@@ -37,11 +51,10 @@
 (require 'subr-x)
 (require 'transient)
 (require 'desktop-config-defs)
+(require 'desktop-dsh-acp)
 (require 'sem-secrets nil t)
 
 (declare-function sem-secrets-read-registry "sem-secrets" (&optional file))
-(declare-function my-dsh-acp--project-root "desktop-dsh-acp"
-                  (&optional no-fallback))
 
 ;; ------------------------------------------------------------------
 ;; Presets in .dir-locals.el
@@ -52,6 +65,7 @@
 An alist of (NAME . PLIST), NAME a string.  PLIST keys:
   :agent      account string, like \"claude@personal\"
   :isolation  podman, guix or none
+  :with-guix  non-nil: the host's guix inside (guix isolation only)
   :secrets    list of (REGISTRY-NAME . VARIABLE), symbol . string
   :ssh        list of registry names (ssh-auth secrets)
   :mounts     list of (DIRECTORY . MODE), string . ro or rw
@@ -71,6 +85,7 @@ Only data; see `my-agent-launch-presets-safe-p'.")
                           (pcase key
                             (:agent (stringp val))
                             (:isolation (memq val '(podman guix none)))
+                            (:with-guix (booleanp val))
                             (:secrets
                              (and (proper-list-p val)
                                   (seq-every-p
@@ -171,6 +186,7 @@ podman launcher passes today, not what the account needs."
 ;;   :root       project directory
 ;;   :agent      account string
 ;;   :isolation  podman, guix or none
+;;   :with-guix  non-nil: the host's guix inside (guix isolation only)
 ;;   :secrets    list of (NAME . VARIABLE), the account's own first
 ;;   :ssh        list of registry names
 ;;   :mounts     list of (DIRECTORY . MODE)
@@ -187,6 +203,7 @@ podman launcher passes today, not what the account needs."
   (list :root root
         :agent account
         :isolation my-desktop-agent-launch-default-isolation
+        :with-guix nil
         :secrets (mapcar (lambda (f) (cons (cadr f) (symbol-name (cadr f))))
                          (my-agent-launch--own-secrets
                           account (my-agent-launch--registry)))
@@ -202,6 +219,7 @@ podman launcher passes today, not what the account needs."
                      (car my-desktop-agent-launch-accounts))
           :isolation (or (plist-get plist :isolation)
                          my-desktop-agent-launch-default-isolation)
+          :with-guix (and (plist-get plist :with-guix) t)
           :secrets (copy-tree (plist-get plist :secrets))
           :ssh (copy-sequence (plist-get plist :ssh))
           :mounts (copy-tree (plist-get plist :mounts))
@@ -212,6 +230,7 @@ podman launcher passes today, not what the account needs."
   (cons name
         (list :agent (plist-get state :agent)
               :isolation (plist-get state :isolation)
+              :with-guix (and (plist-get state :with-guix) t)
               :secrets (copy-tree (plist-get state :secrets))
               :ssh (copy-sequence (plist-get state :ssh))
               :mounts (copy-tree (plist-get state :mounts)))))
@@ -378,6 +397,20 @@ one agent must not follow the cursor to another."
      (let ((modes (mapcar #'car my-agent-launch--isolation-names)))
        (or (cadr (memq current modes)) (car modes))))))
 
+(transient-define-suffix my-agent-launch-toggle-guix ()
+  "Give the agent the host's guix, or take it away (guix isolation)."
+  :transient t
+  :inapt-if-not (lambda ()
+                  (eq (plist-get my-agent-launch--state :isolation) 'guix))
+  :description (lambda ()
+                 (concat "Guix inside "
+                         (my-agent-launch--choices
+                          '(nil t)
+                          (and (plist-get my-agent-launch--state :with-guix) t)
+                          '((nil . "off") (t . "on")))))
+  (interactive)
+  (my-agent-launch--update :with-guix (lambda (old) (not old))))
+
 ;; ------------------------------------------------------------------
 ;; Commands: secrets, SSH keys, mounts
 ;; ------------------------------------------------------------------
@@ -539,71 +572,69 @@ one agent must not follow the cursor to another."
                name (abbreviate-file-name root)))))
 
 ;; ------------------------------------------------------------------
-;; Plan (stub launch)
+;; Launch
 ;; ------------------------------------------------------------------
 
-(defun my-agent-launch--plan (state)
-  "Return the launch plan of STATE as a plist.
-:program and :args are the command line, :env the variable names that
-would get values from KeePassXC, :notes free text.  No values."
-  (let* ((account (plist-get state :agent))
-         (tool (my-agent-launch--tool account))
-         (profile (my-agent-launch--profile account))
-         (root (plist-get state :root))
-         (vars (mapcar #'cdr (plist-get state :secrets)))
-         (mounts (plist-get state :mounts))
-         (ssh (plist-get state :ssh))
-         (acp (pcase tool
-                ("claude" '("claude-agent-acp"))
-                ("dsh" '("dsh" "--profile" "acp"))
-                (_ (list (concat tool "-acp"))))))
-    (pcase (plist-get state :isolation)
-      ('podman
-       (list :program (concat "run-" tool)
-             :args (append (list "--acp" "--account" profile)
-                           (mapcan (lambda (v) (list "--env" v)) vars)
-                           (mapcan (lambda (m)
-                                     (list "--volume"
-                                           (format "%s:%s:%s"
-                                                   (expand-file-name (car m))
-                                                   (expand-file-name (car m))
-                                                   (cdr m))))
-                                   mounts)
-                           (when ssh (list "--ssh-agent" "SOCKET")))
-             :env vars
-             :notes (append
-                     (when mounts
-                       '("--volume is not in sem-dev-container yet (patch)."))
-                     (when ssh
-                       '("--ssh-agent is not in sem-dev-container yet (patch).")))))
-      ('guix
-       (list :program "guix"
-             :args (append
-                    (list "shell" "--container" "--network"
-                          (concat "--share=" (directory-file-name root))
-                          (format "--share=STATE-DIR-OF-%s" account)
-                          "--expose=/var/guix/daemon-socket/socket")
-                    (mapcar (lambda (m)
-                              (format "--%s=%s"
-                                      (if (eq (cdr m) 'rw) "share" "expose")
-                                      (expand-file-name (car m))))
-                            mounts)
-                    (mapcar (lambda (v) (format "--preserve=^%s$" v)) vars)
-                    (when ssh '("--preserve=^SSH_AUTH_SOCK$"
-                                "--expose=SOCKET"))
-                    (list "-m" (format "MANIFEST-OF-%s" tool) "--")
-                    acp)
-             :env vars
-             :notes '("guix isolation is not implemented yet.")))
-      ('none
-       (list :program (car acp)
-             :args (cdr acp)
-             :env (append vars
-                          (list (format "CONFIG-DIR-OF-%s" account)))
-             :notes (append
-                     '("Runs on the host as you: no isolation.")
-                     (when mounts
-                       '("Mounts mean nothing on the host; ignored."))))))))
+(defvar-local my-agent-launch-spec nil
+  "The launch state of this agent-shell: names only, no values.")
+
+(defvar my-agent-launch-started-functions nil
+  "Functions called with (BUFFER STATE) once a launch has its shell.")
+
+(defvar my-agent-launch--initial nil
+  "State to open the menu with instead of the project's last one.
+Let-bound by callers of `my-agent-launch' (desktop-work.el).")
+
+(defun my-agent-launch--require-vault (name kinds forms)
+  "Return the KeePassXC path of registry secret NAME.
+NAME must be in FORMS with a :kind among KINDS."
+  (let ((form (my-agent-launch--form name forms)))
+    (unless (and form (memq (my-agent-launch--get form :kind) kinds))
+      (user-error "Agent launch: %s is not a %s secret of the registry"
+                  name (mapconcat #'symbol-name kinds "/")))
+    (or (my-agent-launch--vault form forms)
+        (user-error "Agent launch: %s has no :vault" name))))
+
+(defun my-agent-launch--argv (state)
+  "The `sem-agent-run' command line of STATE.
+Variable names and KeePassXC paths only; the launcher reads the
+values."
+  (let ((forms (my-agent-launch--registry)))
+    (append
+     (list my-desktop-agent-launch-command
+           "--account" (plist-get state :agent)
+           "--isolation" (symbol-name (plist-get state :isolation))
+           "--root" (directory-file-name
+                     (expand-file-name (plist-get state :root))))
+     (when (my-agent-launch--with-guix-p state) (list "--with-guix"))
+     (mapcan (lambda (entry)
+               (list "--secret"
+                     (format "%s=%s" (cdr entry)
+                             (my-agent-launch--require-vault
+                              (car entry) '(env) forms))))
+             (plist-get state :secrets))
+     (mapcan (lambda (name)
+               (list "--ssh" (my-agent-launch--require-vault
+                              name '(ssh-auth) forms)))
+             (plist-get state :ssh))
+     (mapcan (lambda (m)
+               (list "--mount" (format "%s:%s"
+                                       (expand-file-name (car m)) (cdr m))))
+             (plist-get state :mounts)))))
+
+(defun my-agent-launch--with-guix-p (state)
+  "Non-nil when STATE gives the agent the host's guix."
+  (and (eq (plist-get state :isolation) 'guix)
+       (plist-get state :with-guix)))
+
+(defun my-agent-launch--harness (state)
+  "The ACP harness of the account of STATE (its tool)."
+  (let* ((tool (my-agent-launch--tool (plist-get state :agent)))
+         (harness (intern-soft tool)))
+    (unless (and harness (assq harness my-dsh-acp--harnesses)
+                 (my-dsh-acp--harness-get harness :launcher))
+      (user-error "Agent launch: no ACP harness for tool %s" tool))
+    harness))
 
 (defun my-agent-launch--format-command (argv)
   "Shell text of ARGV, one option (with its value) per line."
@@ -616,44 +647,43 @@ would get values from KeePassXC, :notes free text.  No values."
       (when (and line (string-prefix-p "-" a)
                  ;; a lone option value stays on its option's line
                  (not (and (= (length line) 1)
-                           (member (car line) '("--env" "--account"
-                                                "--volume" "--ssh-agent"
-                                                "-m")))))
+                           (string-prefix-p "--" (car line)))))
         (push (string-join (nreverse line) " ") lines)
         (setq line nil))
       (push (funcall quote a) line))
     (when line (push (string-join (nreverse line) " ") lines))
     (string-join (nreverse lines) " \\\n    ")))
 
+(defun my-agent-launch--dry-run (argv)
+  "Output of ARGV with --dry-run, or a note why there is none."
+  (if (not (executable-find (car argv)))
+      (format "%s is not on `exec-path' (sysconfig home profile)\n"
+              (car argv))
+    (with-temp-buffer
+      (let ((status (apply #'process-file (car argv) nil t nil
+                           (append (cdr argv) '("--dry-run")))))
+        (concat (buffer-string)
+                (if (eq status 0) "" (format "(exit %s)\n" status)))))))
+
 (defun my-agent-launch--plan-text (state)
-  "Human-readable text of the plan of STATE."
-  (let ((plan (my-agent-launch--plan state)))
+  "Human-readable text of the launch of STATE, with the launcher's dry run."
+  (let ((argv (my-agent-launch--argv state)))
     (concat
-     "Agent launch plan (STUB: nothing was started)\n\n"
+     "Agent launch (nothing was started)\n\n"
      (format "Project:    %s\n" (plist-get state :root))
      (format "Agent:      %s\n" (plist-get state :agent))
-     (format "Isolation:  %s\n\n"
+     (format "Isolation:  %s%s\n\n"
              (alist-get (plist-get state :isolation)
-                        my-agent-launch--isolation-names))
-     "Command:\n  "
-     (my-agent-launch--format-command
-      (cons (plist-get plan :program) (plist-get plan :args)))
-     "\n\nEnvironment of the process (values from KeePassXC at start):\n"
-     (or (mapconcat (lambda (v) (concat "  " v "\n")) (plist-get plan :env) "")
-         "")
-     (if (plist-get state :ssh)
-         (concat "\nssh-agent with: "
-                 (mapconcat #'symbol-name (plist-get state :ssh) ", ")
-                 "\n")
-       "")
-     (if-let* ((notes (plist-get plan :notes)))
-         (concat "\nNotes:\n"
-                 (mapconcat (lambda (n) (concat "  - " n)) notes "\n")
-                 "\n")
-       ""))))
+                        my-agent-launch--isolation-names)
+             (if (my-agent-launch--with-guix-p state)
+                 ", with the host's guix" ""))
+     "Command:\n  " (my-agent-launch--format-command argv)
+     "\n\nWhat it would run (--dry-run):\n"
+     (let ((default-directory (plist-get state :root)))
+       (my-agent-launch--dry-run argv)))))
 
 (defun my-agent-launch--show-plan (state)
-  "Show the plan of STATE in a buffer."
+  "Show the launch of STATE in a buffer."
   (with-current-buffer (get-buffer-create "*agent launch plan*")
     (let ((inhibit-read-only t))
       (erase-buffer)
@@ -661,6 +691,29 @@ would get values from KeePassXC, :notes free text.  No values."
       (goto-char (point-min))
       (special-mode))
     (display-buffer (current-buffer))))
+
+(defun my-agent-launch--remember (state)
+  "Keep STATE as the last launch of its project."
+  (puthash (plist-get state :root)
+           (my-agent-launch--state-from-preset
+            (plist-get state :root)
+            (my-agent-launch--state-to-preset (plist-get state :preset) state))
+           my-agent-launch--last-states))
+
+(defun my-agent-launch-run (state &optional session-id)
+  "Start the agent of launch STATE; with SESSION-ID, resume that session.
+Return the agent-shell buffer."
+  (let* ((harness (my-agent-launch--harness state))
+         (argv (my-agent-launch--argv state))
+         (buffer (my-dsh-acp--start
+                  (plist-get state :root) harness session-id argv
+                  (format "%s %s" (my-dsh-acp--harness-name harness)
+                          (plist-get state :agent)))))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (setq my-agent-launch-spec (copy-tree state)))
+      (run-hook-with-args 'my-agent-launch-started-functions buffer state))
+    buffer))
 
 (transient-define-suffix my-agent-launch-show-plan ()
   "Show what the launch would run, without starting it."
@@ -670,14 +723,12 @@ would get values from KeePassXC, :notes free text.  No values."
   (my-agent-launch--show-plan my-agent-launch--state))
 
 (transient-define-suffix my-agent-launch-start ()
-  "Launch the agent (STUB: shows the plan)."
+  "Launch the agent."
   :description "launch"
   (interactive)
   (let ((state my-agent-launch--state))
-    (puthash (plist-get state :root) (copy-tree state)
-             my-agent-launch--last-states)
-    (my-agent-launch--show-plan state)
-    (message "Agent launch: STUB, nothing started; see the plan")))
+    (my-agent-launch--remember state)
+    (my-agent-launch-run state)))
 
 ;; ------------------------------------------------------------------
 ;; Menu
@@ -688,7 +739,8 @@ would get values from KeePassXC, :notes free text.  No values."
   :refresh-suffixes t
   [:description my-agent-launch--header
    ("a" my-agent-launch-cycle-agent)
-   ("i" my-agent-launch-cycle-isolation)]
+   ("i" my-agent-launch-cycle-isolation)
+   ("g" my-agent-launch-toggle-guix)]
   [["Secrets"
     :setup-children (lambda (children)
                       (funcall (my-agent-launch--info-children
@@ -719,7 +771,8 @@ would get values from KeePassXC, :notes free text.  No values."
     ("RET" my-agent-launch-start)]]
   (interactive)
   (setq my-agent-launch--state
-        (my-agent-launch--initial-state (my-agent-launch--root)))
+        (or (copy-tree my-agent-launch--initial)
+            (my-agent-launch--initial-state (my-agent-launch--root))))
   (transient-setup 'my-agent-launch))
 
 (provide 'desktop-agent-launch)

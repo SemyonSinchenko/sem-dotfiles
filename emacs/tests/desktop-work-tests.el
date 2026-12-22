@@ -349,7 +349,52 @@
           (org-open-at-point)))
       (should (equal resumed
                      '(((:project "/tmp/p/" :branch "feat/a")
-                        (:harness claude :id "s-1"))))))))
+                        (:harness claude :id "s-1" :label nil))))))))
+
+(ert-deftest my-work-launch-links ()
+  "ACCOUNT/ISOLATION links carry what a resume needs; old links work."
+  (should (equal (my-work--link-session "claude@work/podman" "s-1" "x")
+                 '(:harness claude :id "s-1" :label "x"
+                            :account "claude@work" :isolation podman)))
+  (should (equal (my-work--link-session "claude" "s-2")
+                 '(:harness claude :id "s-2" :label nil)))
+  (should-not (my-work--link-session "vim@work/podman" "s-3"))
+  (should-not (my-work--link-session "claude@work/lxc" "s-4")))
+
+(ert-deftest my-work-launch-is-filed-and-resumed ()
+  "A launch-menu session is filed with its account and isolation, the
+item keeps the launch, and a resume reuses it."
+  (let ((launch '(:agent "claude@work" :isolation podman :with-guix nil
+                         :secrets ((ZAI_API_KEY . "ZAI")) :ssh nil
+                         :mounts (("/data" . ro))))
+        ran)
+    (my-work-test--with-file
+        (concat my-work-test--header (my-work-test--item "/tmp/p/" "feat/a"))
+      (let* ((item (car (my-work--items)))
+             (id (plist-get item :id)))
+        (should (my-work--add-session id "claude@work/podman" "s-1" "Claude: …"
+                                      (append '(:root "/tmp/p/") launch)))
+        (setq item (car (my-work--items)))
+        (should (equal (plist-get item :launch) launch))
+        (should (equal (plist-get (car (plist-get item :sessions)) :account)
+                       "claude@work"))
+        (cl-letf (((symbol-function 'my-work--enter) #'ignore)
+                  ((symbol-function 'my-work--free-shell) #'ignore)
+                  ((symbol-function 'my-dsh-acp--project-shell) #'ignore)
+                  ((symbol-function 'my-agent-launch-run)
+                   (lambda (state session-id) (push (cons state session-id) ran))))
+          (my-work--resume item (car (plist-get item :sessions))))
+        (should (equal (cdar ran) "s-1"))
+        (should (equal (plist-get (caar ran) :secrets) '((ZAI_API_KEY . "ZAI"))))
+        (should (equal (plist-get (caar ran) :mounts) '(("/data" . ro))))
+        (should (equal (plist-get (caar ran) :work-id) id))
+        ;; Another isolation than the stored launch: own secrets only.
+        (let ((my-agent-launch--registry-function (lambda () nil)))
+          (should (equal (plist-get (my-work--launch-state
+                                     item '(:account "claude@work"
+                                            :isolation none))
+                                    :secrets)
+                         nil)))))))
 
 ;; ------------------------------------------------------------------
 ;; Dashboard

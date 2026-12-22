@@ -99,6 +99,7 @@
   "A state survives the preset round trip and the preset is safe."
   (desktop-agent-launch-tests--with-registry
    (let* ((state (list :root "/p/" :agent "claude@personal" :isolation 'guix
+                       :with-guix t
                        :secrets '((BENCH_AWS . "AWS_ACCESS_KEY_ID"))
                        :ssh '(aws-fs-benchmark)
                        :mounts '(("~/data" . ro))
@@ -117,32 +118,78 @@
   (should-not (my-agent-launch-presets-safe-p '(("x" :mounts (("/" . all))))))
   (should (my-agent-launch-presets-safe-p nil)))
 
-(ert-deftest desktop-agent-launch-plan-podman ()
-  "The podman plan passes variable names only."
+(ert-deftest desktop-agent-launch-argv ()
+  "The launcher gets variable names and KeePassXC paths, nothing else."
   (desktop-agent-launch-tests--with-registry
-   (let* ((state (list :root "/p/" :agent "claude@personal"
-                       :isolation 'podman
-                       :secrets '((BENCH_AWS . "AWS_ACCESS_KEY_ID"))))
-          (plan (my-agent-launch--plan state)))
-     (should (equal (plist-get plan :program) "run-claude"))
-     (should (equal (plist-get plan :args)
-                    '("--acp" "--account" "personal"
-                      "--env" "AWS_ACCESS_KEY_ID")))
-     (should-not (string-match-p "Infra/AWS"
-                                 (my-agent-launch--plan-text state))))))
+   (let ((my-desktop-agent-launch-command "sem-agent-run"))
+     (should (equal (my-agent-launch--argv
+                     (list :root "/p/" :agent "claude@personal"
+                           :isolation 'podman
+                           :secrets '((BENCH_AWS . "AWS_ACCESS_KEY_ID")
+                                      (OPENROUTER_KEY . "OR"))
+                           :ssh '(aws-fs-benchmark)
+                           :mounts '(("/data" . ro))))
+                    '("sem-agent-run" "--account" "claude@personal"
+                      "--isolation" "podman" "--root" "/p"
+                      "--secret" "AWS_ACCESS_KEY_ID=Infra/AWS/bench"
+                      "--secret" "OR=AI/openrouter/KEY"
+                      "--ssh" "Infra/AWS/fs-benchmark"
+                      "--mount" "/data:ro"))))))
 
-(ert-deftest desktop-agent-launch-plan-guix ()
-  "The guix plan preserves only the chosen variables."
+(ert-deftest desktop-agent-launch-with-guix ()
+  "The host's guix is passed only with guix isolation, and survives a preset."
   (desktop-agent-launch-tests--with-registry
-   (let ((plan (my-agent-launch--plan
-                (list :root "/p/" :agent "dsh@work" :isolation 'guix
-                      :secrets '((ZAI_API_KEY . "ZAI_API_KEY"))
-                      :mounts '(("/data" . ro) ("/out" . rw))))))
-     (should (member "--preserve=^ZAI_API_KEY$" (plist-get plan :args)))
-     (should (member "--expose=/data" (plist-get plan :args)))
-     (should (member "--share=/out" (plist-get plan :args)))
-     (should (equal (last (plist-get plan :args) 3)
-                    '("dsh" "--profile" "acp"))))))
+   (let ((my-desktop-agent-launch-command "sem-agent-run")
+         (state (list :root "/p/" :agent "claude@work" :isolation 'guix
+                      :with-guix t)))
+     (should (member "--with-guix" (my-agent-launch--argv state)))
+     (should-not (member "--with-guix"
+                         (my-agent-launch--argv
+                          (plist-put (copy-sequence state) :isolation 'podman))))
+     (let ((preset (my-agent-launch--state-to-preset "x" state)))
+       (should (my-agent-launch-presets-safe-p (list preset)))
+       (should (plist-get (my-agent-launch--state-from-preset "/p/" preset)
+                          :with-guix)))
+     (should-not (my-agent-launch-presets-safe-p '(("x" :with-guix "yes")))))))
+
+(ert-deftest desktop-agent-launch-argv-refuses-unknown ()
+  "A secret must be in the registry, with the right kind."
+  (desktop-agent-launch-tests--with-registry
+   (should-error (my-agent-launch--argv
+                  (list :root "/p/" :agent "claude@work" :isolation 'podman
+                        :secrets '((NOPE . "NOPE"))))
+                 :type 'user-error)
+   (should-error (my-agent-launch--argv
+                  (list :root "/p/" :agent "claude@work" :isolation 'podman
+                        :ssh '(ZAI_API_KEY)))
+                 :type 'user-error)))
+
+(ert-deftest desktop-agent-launch-run ()
+  "A launch starts the tool's harness with the launcher command and
+keeps its state in the shell."
+  (desktop-agent-launch-tests--with-registry
+   (let ((buffer (generate-new-buffer " shell"))
+         started hooked)
+     (unwind-protect
+         (cl-letf (((symbol-function 'my-dsh-acp--start)
+                    (lambda (root harness session-id command name)
+                      (push (list root harness session-id (car command) name)
+                            started)
+                      buffer)))
+           (let ((my-agent-launch-started-functions
+                  (list (lambda (b s) (push (cons b (plist-get s :agent))
+                                            hooked)))))
+             (my-agent-launch-run (list :root "/p/" :agent "dsh@work"
+                                        :isolation 'none)
+                                  "s-1"))
+           (should (equal started
+                          '(("/p/" dsh "s-1" "sem-agent-run" "DSH dsh@work"))))
+           (should (equal hooked (list (cons buffer "dsh@work"))))
+           (should (equal (plist-get (buffer-local-value 'my-agent-launch-spec
+                                                         buffer)
+                                     :agent)
+                          "dsh@work")))
+       (kill-buffer buffer)))))
 
 (provide 'desktop-agent-launch-tests)
 ;;; desktop-agent-launch-tests.el ends here

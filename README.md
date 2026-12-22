@@ -18,7 +18,8 @@ sem/           the `sem` channel: packages/ (prebuilt binaries, toolchains, Emac
                services/ (home services), build/, secrets/ (registry → files)
 secrets/       registry.sexp (secret metadata, no values); value-hashes.tsv (length and
                sha256 prefix of each value); README.md (schema)
-agents/        agent accounts and their static files (CLAUDE.md, AGENTS.md)
+agents/        agent accounts and their static files (CLAUDE.md, AGENTS.md);
+               sem-agent-run (starts an ACP agent with the secrets of one launch)
 dconf/ dotfiles/ flatpak/ emacs/   app config (emacs/: later, via git subtree)
 os/            derived Silverblue image: /gnu, guix-daemon, SELinux
 bin/           install-os.sh, legacy-dotfiles.sh, sysconfig-check.sh … (bin/README.md)
