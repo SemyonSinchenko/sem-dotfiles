@@ -23,7 +23,7 @@
   ;; networked and/or proprietary code, or not in Guix
   '("com.google.Chrome" "com.slack.Slack" "us.zoom.Zoom"
     "com.valvesoftware.Steam" "org.telegram.desktop"
-    "com.protonvpn.www"
+    "com.protonvpn.www" "me.proton.Pass"
     "org.gnome.Evolution" "com.transmissionbt.Transmission"
     "org.videolan.VLC" "com.github.flxzt.rnote" "org.shotcut.Shotcut"
     ;; Packet needs libadwaita >= 1.9 (Guix has 1.8); ProtonVPN needs

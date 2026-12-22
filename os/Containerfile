@@ -33,14 +33,26 @@ RUN dnf install -y \
         fuse fuse-libs \
     && dnf clean all
 
-# --- 2. LocalPackage: Canon printer driver (the only RPM without a repo)
-# The RPM is not stored in the repository (vendor binary): the human puts it
-# into os/local-rpms/ before building.  Without the file the layer is skipped.
+# --- 2. LocalPackages: vendor RPMs without a repo (os/local-rpms/README.md)
+# The RPMs are not stored in the repository (vendor binaries): the human puts
+# them into os/local-rpms/ before building.  Each one is optional: without
+# its file it is skipped with a message.  A file that is present must be
+# listed in os/local-rpms/SHA256SUMS with a matching hash, otherwise the
+# build fails: the file name pins the version, the hash pins the bytes.
+#   keeperpasswordmanager  Keeper desktop app (work)
+# The Canon printer needs no driver: it is used over Wi-Fi, driverless (IPP).
 COPY local-rpms/ /tmp/local-rpms/
-RUN if ls /tmp/local-rpms/cnijfilter2-*.rpm >/dev/null 2>&1; then \
-        dnf install -y /tmp/local-rpms/cnijfilter2-*.rpm && dnf clean all; \
-    else echo "os: cnijfilter2 RPM not provided — Canon printer left without a driver"; fi \
-    && rm -rf /tmp/local-rpms
+RUN cd /tmp/local-rpms \
+    && for p in keeperpasswordmanager; do \
+        set -- $p-*.rpm; \
+        if [ ! -e "$1" ]; then echo "os: $p RPM not provided, skipped"; continue; fi; \
+        [ $# -eq 1 ] || { echo "os: more than one $p RPM: $*"; exit 1; }; \
+        grep -E "^[0-9a-f]{64} [ *]$1\$" SHA256SUMS > /tmp/rpm.sha256 \
+            || { echo "os: $1 is not listed in os/local-rpms/SHA256SUMS"; exit 1; }; \
+        sha256sum -c /tmp/rpm.sha256 || exit 1; \
+        dnf install -y "./$1" || exit 1; \
+    done \
+    && dnf clean all && rm -rf /tmp/local-rpms /tmp/rpm.sha256
 
 # --- 3. Guix: mount point, user, units, SELinux
 # /gnu is an empty directory in the image; gnu.mount binds /var/gnu onto it.

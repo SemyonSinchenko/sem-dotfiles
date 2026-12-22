@@ -23,6 +23,8 @@
   #:use-module (gnu packages glib)
   #:use-module (gnu packages xml)
   #:use-module (gnu packages gl)
+  #:use-module (gnu packages vulkan)
+  #:use-module (gnu packages fontutils)
   #:use-module (gnu packages nss)
   #:use-module (gnu packages freedesktop)
   #:use-module (gnu packages xdisorg)
@@ -652,6 +654,40 @@ against store libraries, with the .desktop file and icon installed.")
     (description "The Gephi release for Linux with its bundled JRE replaced by
 OpenJDK 17 from Guix.")
     (license license:gpl3)))
+
+;; PhotoCraft draws with wgpu/winit: the binary links only libc and
+;; libgcc_s and dlopens the windowing and GPU libraries at run time.  dlopen
+;; from the executable honours its RUNPATH, so those libraries go there.
+(define %photocraft-libs
+  (list glibc (list gcc "lib") libx11 libxcursor libxi libxcb libxkbcommon
+        wayland mesa vulkan-loader dbus fontconfig))
+
+(define-public photocraft-bin
+  (package
+    (name "photocraft-bin")
+    (version "0.24.6")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "storytold/photocraft" version
+                                "photocraft-~a-linux-x86_64.tar.gz" #:tag "v~a"))
+       (sha256
+        (base32 "0nbql8sjd07mfl4vfwvkfm7mks0i4smzmv288g1a708lvya2bzml"))))
+    (build-system copy-build-system)
+    (arguments
+     (fhs-binary-arguments
+      '(("bin" "bin") ("share" "share"))
+      %photocraft-libs
+      #:smoke-test '("bin/photocraft-cli" "--version")))
+    (native-inputs (list patchelf))
+    (inputs %photocraft-libs)
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/storytold/photocraft")
+    (synopsis "PhotoCraft photo editor (prebuilt release)")
+    (description "PhotoCraft, a photo editor for layered documents (PSD,
+OpenRaster, Krita) written in Rust, with its @command{photocraft-cli}
+companion.  The upstream release binaries, patched to run on Guix.")
+    (license (list license:expat license:asl2.0))))
 
 (define %vesktop-libs
   ;; glibc first (patchelf-phase); nss's libraries live in lib/nss.

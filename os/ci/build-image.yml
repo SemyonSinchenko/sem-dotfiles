@@ -8,9 +8,9 @@
 # then a regular `rpm-ostree upgrade` (or rpm-ostreed automatic updates).
 #
 # Local alternative without CI — bin/install-os.sh (containers-storage).
-# cnijfilter2 (LocalPackage) is not put into the public image: vendor
-# license; in CI the layer is skipped (os/local-rpms is empty) — the driver
-# is installed by a local build or stays outside the image.
+# The LocalPackage keeperpasswordmanager is not put into
+# the public image: vendor license; in CI it is skipped (os/local-rpms is
+# empty) and comes only with a local build.
 name: os-image
 on:
   schedule: [{cron: "17 4 * * 1"}]

@@ -56,6 +56,10 @@
       ;; them, so they come from here.
       "zstd" "openssl" "perl" "netcat-openbsd" "protobuf" "asciidoc"
       "gnuplot" "nethack"
+      ;; rclone: the generated rclone wrapper (home/secrets.scm) and the
+      ;; Org sync alias (home/shell.scm) run it from PATH.  mpv is not
+      ;; here: only listen.el needs it, and the Emacs profile carries it.
+      "rclone" "mupdf"
       ;; Archives, graphs, media, sync, sound (also run by Emacs: nov,
       ;; dired-rsync, dbx graphs, telega, the pomodoro bell)
       "zip" "unzip" "graphviz" "ffmpeg" "rsync" "alsa-utils"

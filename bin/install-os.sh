@@ -53,7 +53,7 @@ preflight() {
 
 build() {
   say "build: $IMAGE from $REPO/os/Containerfile"
-  ls "$REPO"/os/local-rpms/*.rpm >/dev/null 2>&1 || echo "  (os/local-rpms is empty — skipping the cnijfilter2 layer)"
+  ls "$REPO"/os/local-rpms/*.rpm >/dev/null 2>&1 || echo "  (os/local-rpms is empty: skipping keeperpasswordmanager)"
   # rootful podman: rpm-ostree reads root's containers-storage (GUESSED:
   # rpm-ostree can't see the user's rootless storage).
   # BUILD_NETWORK=host: RUN steps use the host network (when DNS does not

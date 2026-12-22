@@ -112,6 +112,7 @@
                    (list keepassxc keepassxc-native-host
                          librewolf keepassxc-browser/icecat ublock-origin/icecat
                          opencomic-appimage gephi-bin vesktop-bin mindustry-bin
+                         photocraft-bin
                          ;; Nyxt from a pinned commit; SBCL is in home.scm.
                          nyxt
                          nextcloud-client/latest flameshot/latest
