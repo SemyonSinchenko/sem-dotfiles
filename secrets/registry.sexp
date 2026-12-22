@@ -24,6 +24,7 @@
                   (server-env "sem-assistant" "DEEPSEEK_API_KEY"))
   ;; ocr: api_key_cmd in dotfiles/opencodereview/config.json (--provider deepseek).
   :consumers (emacs-desktop ocr run-claude run-codex run-dsh run-pa run-pi
+              agent:dsh@work agent:dsh@personal
               server:sem-assistant project:org-roam-ladybug)
   :copies ("~/.config/anythingllm-desktop/storage/.env"
            "~/.opencodereview/config.json (until the reconfigure replaces it)")
@@ -54,7 +55,8 @@
   :registered-at ((provider "z.ai"))
   ;; emacs-ide: the ECA server it starts (dotfiles/eca/config.json).
   ;; ocr: api_key_cmd in dotfiles/opencodereview/config.json (z.ai coding plan).
-  :consumers (emacs-desktop emacs-ide ocr run-claude run-codex run-dsh run-pa run-pi)
+  :consumers (emacs-desktop emacs-ide ocr run-claude run-codex run-dsh run-pa run-pi
+              agent:dsh@work agent:dsh@personal)
   :copies ("~/.config/anythingllm-desktop/storage/.env"
            "~/.config/eca/config.json (until the reconfigure replaces it)"
            "~/.opencodereview/config.json (until the reconfigure replaces it)")

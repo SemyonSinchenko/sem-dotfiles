@@ -1097,6 +1097,21 @@ An alist of (OPTION . VALUE), passed to agent-shell like
   :type '(alist :key-type string :value-type string)
   :group 'my-desktop)
 
+(defcustom my-desktop-agent-launch-accounts
+  '("claude@work" "claude@personal" "dsh@work" "dsh@personal")
+  "Agent accounts offered by the launch menu (`C-c a d r'), in order.
+TOOL@PROFILE, as in sysconfig's agents/accounts.scm; the first one
+is the default of a project without a saved launch or preset."
+  :type '(repeat string)
+  :group 'my-desktop)
+
+(defcustom my-desktop-agent-launch-default-isolation 'podman
+  "Isolation of a new launch in the launch menu (`C-c a d r').
+podman: a sem-dev-container launcher; guix: guix shell --container
+on the host store; none: the host."
+  :type '(choice (const podman) (const guix) (const none))
+  :group 'my-desktop)
+
 ;; ------------------------------------------------------------------
 ;; 9c'. Work items (desktop-work): branches, PRs and their ACP sessions
 ;; ------------------------------------------------------------------

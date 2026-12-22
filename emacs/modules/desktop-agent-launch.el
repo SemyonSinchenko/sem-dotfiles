@@ -1,0 +1,726 @@
+;;; desktop-agent-launch.el --- Launch menu for ACP agents -*- lexical-binding: t; -*-
+
+;;; Commentary:
+;; `C-c a d r' opens `my-agent-launch': a transient that describes one
+;; agent launch before it happens.
+;;
+;;   Agent      an account from `my-desktop-agent-launch-accounts'
+;;              (TOOL@PROFILE, as in sysconfig's agents/accounts.scm).
+;;   Isolation  podman (a sem-dev-container launcher), guix (guix shell
+;;              --container on the host store) or none (the host).
+;;   Secrets    env secrets from the sysconfig registry
+;;              (secrets/registry.sexp, read with `sem-secrets').  The
+;;              account starts with its own: the env secrets whose
+;;              consumers list `agent:TOOL@PROFILE'.  More can be added
+;;              by fuzzy search over the registry, each under a variable
+;;              name of its own (default: the registry name).  Switching
+;;              the account resets the list to the new account's own.
+;;   SSH keys   ssh-auth secrets of the registry, to be served by a
+;;              per-launch ssh-agent.
+;;   Mounts     extra host directories, read-only or read-write.
+;;
+;; A configuration can be saved as a named preset in the project's
+;; .dir-locals.el (`my-agent-launch-presets', a safe local variable:
+;; plain data, checked by `my-agent-launch-presets-safe-p').  Presets
+;; hold registry names and variable names, never values or vault paths:
+;; the registry stays the one source of truth.
+;;
+;; STATUS: the menu is a UI prototype.  Launching only shows the plan
+;; (the command, variable names and mounts) in a buffer; no agent
+;; starts and no secret value is read.  The old harness prompt stays on
+;; `C-c a d p' (`my-dsh-acp-open').
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'seq)
+(require 'subr-x)
+(require 'transient)
+(require 'desktop-config-defs)
+(require 'sem-secrets nil t)
+
+(declare-function sem-secrets-read-registry "sem-secrets" (&optional file))
+(declare-function my-dsh-acp--project-root "desktop-dsh-acp"
+                  (&optional no-fallback))
+
+;; ------------------------------------------------------------------
+;; Presets in .dir-locals.el
+;; ------------------------------------------------------------------
+
+(defvar-local my-agent-launch-presets nil
+  "Agent launch presets of a project, set in its .dir-locals.el.
+An alist of (NAME . PLIST), NAME a string.  PLIST keys:
+  :agent      account string, like \"claude@personal\"
+  :isolation  podman, guix or none
+  :secrets    list of (REGISTRY-NAME . VARIABLE), symbol . string
+  :ssh        list of registry names (ssh-auth secrets)
+  :mounts     list of (DIRECTORY . MODE), string . ro or rw
+Only data; see `my-agent-launch-presets-safe-p'.")
+
+(defun my-agent-launch--preset-safe-p (preset)
+  "Non-nil when PRESET is a well-formed (NAME . PLIST)."
+  (and (consp preset)
+       (stringp (car preset))
+       (let ((plist (cdr preset)) (ok t))
+         (and (proper-list-p plist)
+              (cl-evenp (length plist))
+              (progn
+                (while (and ok plist)
+                  (let ((key (pop plist)) (val (pop plist)))
+                    (setq ok
+                          (pcase key
+                            (:agent (stringp val))
+                            (:isolation (memq val '(podman guix none)))
+                            (:secrets
+                             (and (proper-list-p val)
+                                  (seq-every-p
+                                   (lambda (e) (and (consp e) (symbolp (car e))
+                                                    (stringp (cdr e))))
+                                   val)))
+                            (:ssh (and (proper-list-p val)
+                                       (seq-every-p #'symbolp val)))
+                            (:mounts
+                             (and (proper-list-p val)
+                                  (seq-every-p
+                                   (lambda (e) (and (consp e) (stringp (car e))
+                                                    (memq (cdr e) '(ro rw))))
+                                   val)))
+                            (_ nil)))))
+                ok)))))
+
+(defun my-agent-launch-presets-safe-p (value)
+  "Non-nil when VALUE is a safe `my-agent-launch-presets' value."
+  (and (proper-list-p value)
+       (seq-every-p #'my-agent-launch--preset-safe-p value)))
+
+(put 'my-agent-launch-presets 'safe-local-variable
+     #'my-agent-launch-presets-safe-p)
+
+(defun my-agent-launch--project-presets (root)
+  "Return the presets from the .dir-locals.el of ROOT."
+  (with-temp-buffer
+    (setq default-directory root)
+    (let ((enable-local-variables :safe))
+      (hack-dir-local-variables))
+    (alist-get 'my-agent-launch-presets dir-local-variables-alist)))
+
+;; ------------------------------------------------------------------
+;; Registry
+;; ------------------------------------------------------------------
+
+(defvar my-agent-launch--registry-function #'sem-secrets-read-registry
+  "Function of no arguments returning the registry forms.
+Tests replace it.")
+
+(defun my-agent-launch--registry ()
+  "Return the registry forms, (secret NAME . PLIST)."
+  (unless (functionp my-agent-launch--registry-function)
+    (user-error "Agent launch: `sem-secrets' is not installed"))
+  (funcall my-agent-launch--registry-function))
+
+(defun my-agent-launch--get (form key)
+  "Return KEY of registry FORM."
+  (plist-get (cddr form) key))
+
+(defun my-agent-launch--form (name forms)
+  "Return the registry form NAME among FORMS."
+  (seq-find (lambda (f) (eq (cadr f) name)) forms))
+
+(defun my-agent-launch--vault (form forms)
+  "Return the KeePassXC path of FORM, following an alias in FORMS."
+  (if-let* ((target (my-agent-launch--get form :alias-of)))
+      (my-agent-launch--get (my-agent-launch--form target forms) :vault)
+    (my-agent-launch--get form :vault)))
+
+(defun my-agent-launch--env-candidates (forms)
+  "Env secrets of FORMS that can be given to an agent."
+  (seq-filter (lambda (f)
+                (and (eq (my-agent-launch--get f :kind) 'env)
+                     (memq (my-agent-launch--get f :status) '(live alias))))
+              forms))
+
+(defun my-agent-launch--ssh-candidates (forms)
+  "SSH keys of FORMS that can be given to an agent."
+  (seq-filter (lambda (f)
+                (and (eq (my-agent-launch--get f :kind) 'ssh-auth)
+                     (eq (my-agent-launch--get f :status) 'live)))
+              forms))
+
+(defun my-agent-launch--tool (account)
+  "Return the tool part of ACCOUNT (\"claude@work\" -> \"claude\")."
+  (car (split-string account "@")))
+
+(defun my-agent-launch--profile (account)
+  "Return the profile part of ACCOUNT (\"claude@work\" -> \"work\")."
+  (cadr (split-string account "@")))
+
+(defun my-agent-launch--own-secrets (account forms)
+  "Env secrets of FORMS that the registry grants to ACCOUNT.
+Only the consumer `agent:ACCOUNT' counts: `run-TOOL' is what the
+podman launcher passes today, not what the account needs."
+  (let ((consumer (intern (concat "agent:" account))))
+    (seq-filter (lambda (f)
+                  (memq consumer (my-agent-launch--get f :consumers)))
+                (my-agent-launch--env-candidates forms))))
+
+;; ------------------------------------------------------------------
+;; Launch state
+;; ------------------------------------------------------------------
+
+;; The state is a plist:
+;;   :root       project directory
+;;   :agent      account string
+;;   :isolation  podman, guix or none
+;;   :secrets    list of (NAME . VARIABLE), the account's own first
+;;   :ssh        list of registry names
+;;   :mounts     list of (DIRECTORY . MODE)
+;;   :preset     name of the preset loaded last, or nil
+
+(defvar my-agent-launch--state nil
+  "Launch being edited in `my-agent-launch'.")
+
+(defvar my-agent-launch--last-states (make-hash-table :test #'equal)
+  "Project root -> the state launched last there.")
+
+(defun my-agent-launch--default-state (root account)
+  "Fresh state for ROOT with ACCOUNT and its own secrets."
+  (list :root root
+        :agent account
+        :isolation my-desktop-agent-launch-default-isolation
+        :secrets (mapcar (lambda (f) (cons (cadr f) (symbol-name (cadr f))))
+                         (my-agent-launch--own-secrets
+                          account (my-agent-launch--registry)))
+        :ssh nil
+        :mounts nil
+        :preset nil))
+
+(defun my-agent-launch--state-from-preset (root preset)
+  "State for ROOT from PRESET, a (NAME . PLIST)."
+  (let ((plist (cdr preset)))
+    (list :root root
+          :agent (or (plist-get plist :agent)
+                     (car my-desktop-agent-launch-accounts))
+          :isolation (or (plist-get plist :isolation)
+                         my-desktop-agent-launch-default-isolation)
+          :secrets (copy-tree (plist-get plist :secrets))
+          :ssh (copy-sequence (plist-get plist :ssh))
+          :mounts (copy-tree (plist-get plist :mounts))
+          :preset (car preset))))
+
+(defun my-agent-launch--state-to-preset (name state)
+  "Preset NAME from STATE (no root, no values)."
+  (cons name
+        (list :agent (plist-get state :agent)
+              :isolation (plist-get state :isolation)
+              :secrets (copy-tree (plist-get state :secrets))
+              :ssh (copy-sequence (plist-get state :ssh))
+              :mounts (copy-tree (plist-get state :mounts)))))
+
+(defun my-agent-launch--root ()
+  "Project root of the current context."
+  (if (fboundp 'my-dsh-acp--project-root)
+      (my-dsh-acp--project-root)
+    (file-name-as-directory (expand-file-name default-directory))))
+
+(defun my-agent-launch--initial-state (root)
+  "State to open the menu with for ROOT.
+The state launched last in ROOT, else the preset named \"default\" of
+the project, else the first account with its own secrets."
+  (or (copy-tree (gethash root my-agent-launch--last-states))
+      (when-let* ((preset (assoc "default"
+                                 (my-agent-launch--project-presets root))))
+        (my-agent-launch--state-from-preset root preset))
+      (my-agent-launch--default-state
+       root (car my-desktop-agent-launch-accounts))))
+
+(defmacro my-agent-launch--update (key fn)
+  "Set KEY of the state to (FN old-value)."
+  `(setq my-agent-launch--state
+         (plist-put my-agent-launch--state ,key
+                    (funcall ,fn (plist-get my-agent-launch--state ,key)))))
+
+;; ------------------------------------------------------------------
+;; Display
+;; ------------------------------------------------------------------
+
+(defun my-agent-launch--choices (choices current &optional names)
+  "Render CHOICES with CURRENT highlighted, like transient switches.
+NAMES maps a choice to its label (default: `format' %s)."
+  (concat
+   (propertize "[" 'face 'transient-delimiter)
+   (mapconcat (lambda (c)
+                (propertize (if names (alist-get c names) (format "%s" c))
+                            'face (if (equal c current)
+                                      'transient-value
+                                    'transient-inactive-value)))
+              choices
+              (propertize "|" 'face 'transient-delimiter))
+   (propertize "]" 'face 'transient-delimiter)))
+
+(defconst my-agent-launch--isolation-names
+  '((podman . "podman") (guix . "guix shell") (none . "host"))
+  "Labels of the isolation modes.")
+
+(defun my-agent-launch--own-names ()
+  "Registry names that the current agent owns."
+  (mapcar #'cadr (my-agent-launch--own-secrets
+                  (plist-get my-agent-launch--state :agent)
+                  (my-agent-launch--registry))))
+
+(defun my-agent-launch--secret-lines ()
+  "One info line per selected secret."
+  (let ((forms (my-agent-launch--registry))
+        (own (my-agent-launch--own-names)))
+    (or (mapcar
+         (lambda (entry)
+           (let* ((form (my-agent-launch--form (car entry) forms))
+                  (vault (and form (my-agent-launch--vault form forms))))
+             (format "  %s %s %s%s"
+                     (propertize (cdr entry) 'face 'transient-value)
+                     (propertize "<-" 'face 'transient-delimiter)
+                     (or vault (propertize (format "%s: not in the registry"
+                                                   (car entry))
+                                           'face 'error))
+                     (if (memq (car entry) own)
+                         (propertize "  (own)" 'face 'shadow)
+                       ""))))
+         (plist-get my-agent-launch--state :secrets))
+        (list (propertize "  none" 'face 'shadow)))))
+
+(defun my-agent-launch--ssh-lines ()
+  "One info line per selected SSH key."
+  (let ((forms (my-agent-launch--registry)))
+    (or (mapcar (lambda (name)
+                  (let ((form (my-agent-launch--form name forms)))
+                    (format "  %s %s"
+                            (propertize (symbol-name name)
+                                        'face 'transient-value)
+                            (propertize
+                             (or (and form (my-agent-launch--get form :vault))
+                                 "not in the registry")
+                             'face 'shadow))))
+                (plist-get my-agent-launch--state :ssh))
+        (list (propertize "  none" 'face 'shadow)))))
+
+(defun my-agent-launch--mount-lines ()
+  "One info line per extra mount."
+  (or (mapcar (lambda (m)
+                (format "  %s %s"
+                        (propertize (car m) 'face 'transient-value)
+                        (propertize (symbol-name (cdr m)) 'face 'shadow)))
+              (plist-get my-agent-launch--state :mounts))
+      (list (propertize "  none" 'face 'shadow))))
+
+(defun my-agent-launch--info-children (lines-fn)
+  "Transient :setup-children function showing LINES-FN above the keys."
+  (lambda (children)
+    (append (transient-parse-suffixes
+             'my-agent-launch
+             (mapcar (lambda (line) (list :info line :format "%d"))
+                     (funcall lines-fn)))
+            children)))
+
+(defun my-agent-launch--header ()
+  "Menu header: project and preset."
+  (format "Launch agent in %s%s"
+          (propertize (abbreviate-file-name
+                       (plist-get my-agent-launch--state :root))
+                      'face 'transient-value)
+          (if-let* ((preset (plist-get my-agent-launch--state :preset)))
+              (format "  (preset %s)" (propertize preset 'face
+                                                  'transient-value))
+            "")))
+
+;; ------------------------------------------------------------------
+;; Commands: agent and isolation
+;; ------------------------------------------------------------------
+
+(defun my-agent-launch--set-agent (account)
+  "Switch to ACCOUNT and give it only its own secrets.
+Secrets added for the previous account are dropped: a key meant for
+one agent must not follow the cursor to another."
+  (setq my-agent-launch--state
+        (plist-put my-agent-launch--state :agent account))
+  (setq my-agent-launch--state
+        (plist-put my-agent-launch--state :secrets
+                   (mapcar (lambda (n) (cons n (symbol-name n)))
+                           (my-agent-launch--own-names)))))
+
+(transient-define-suffix my-agent-launch-cycle-agent (&optional pick)
+  "Switch to the next agent account; with prefix PICK, choose one."
+  :transient t
+  :description (lambda ()
+                 (concat "Agent      "
+                         (my-agent-launch--choices
+                          my-desktop-agent-launch-accounts
+                          (plist-get my-agent-launch--state :agent))))
+  (interactive "P")
+  (let* ((accounts my-desktop-agent-launch-accounts)
+         (current (plist-get my-agent-launch--state :agent))
+         (next (if pick
+                   (completing-read "Agent: " accounts nil t)
+                 (or (cadr (member current accounts)) (car accounts)))))
+    (my-agent-launch--set-agent next)))
+
+(transient-define-suffix my-agent-launch-cycle-isolation ()
+  "Switch to the next isolation mode."
+  :transient t
+  :description (lambda ()
+                 (concat "Isolation  "
+                         (my-agent-launch--choices
+                          (mapcar #'car my-agent-launch--isolation-names)
+                          (plist-get my-agent-launch--state :isolation)
+                          my-agent-launch--isolation-names)))
+  (interactive)
+  (my-agent-launch--update
+   :isolation
+   (lambda (current)
+     (let ((modes (mapcar #'car my-agent-launch--isolation-names)))
+       (or (cadr (memq current modes)) (car modes))))))
+
+;; ------------------------------------------------------------------
+;; Commands: secrets, SSH keys, mounts
+;; ------------------------------------------------------------------
+
+(defun my-agent-launch--annotate (forms)
+  "Completion annotation of registry names: vault path and consumers."
+  (lambda (candidate)
+    (when-let* ((form (my-agent-launch--form (intern candidate) forms)))
+      (format "  %s  %s"
+              (propertize (or (my-agent-launch--vault form forms) "")
+                          'face 'completions-annotations)
+              (propertize (mapconcat #'symbol-name
+                                     (my-agent-launch--get form :consumers)
+                                     " ")
+                          'face 'shadow)))))
+
+(transient-define-suffix my-agent-launch-add-secret ()
+  "Add an env secret from the registry under a variable name."
+  :transient t
+  :description "add secret"
+  (interactive)
+  (let* ((forms (my-agent-launch--registry))
+         (taken (mapcar #'car (plist-get my-agent-launch--state :secrets)))
+         (names (mapcar (lambda (f) (symbol-name (cadr f)))
+                        (seq-remove (lambda (f) (memq (cadr f) taken))
+                                    (my-agent-launch--env-candidates forms))))
+         (completion-extra-properties
+          (list :annotation-function (my-agent-launch--annotate forms)))
+         (name (completing-read "Secret: " names nil t))
+         (var (read-string (format "Variable for %s: " name) name)))
+    (unless (string-match-p "\\`[A-Za-z_][A-Za-z0-9_]*\\'" var)
+      (user-error "Not a variable name: %s" var))
+    (when (rassoc var (plist-get my-agent-launch--state :secrets))
+      (user-error "Variable %s is already given" var))
+    (my-agent-launch--update
+     :secrets (lambda (old) (append old (list (cons (intern name) var)))))))
+
+(transient-define-suffix my-agent-launch-remove-secret ()
+  "Remove a secret from the launch."
+  :transient t
+  :description "remove secret"
+  (interactive)
+  (let* ((entries (plist-get my-agent-launch--state :secrets))
+         (choices (mapcar (lambda (e) (cons (format "%s <- %s" (cdr e) (car e))
+                                            e))
+                          entries)))
+    (unless choices (user-error "No secrets to remove"))
+    (let ((entry (cdr (assoc (completing-read "Remove: " choices nil t)
+                             choices))))
+      (my-agent-launch--update :secrets (lambda (old) (remove entry old))))))
+
+(transient-define-suffix my-agent-launch-reset-secrets ()
+  "Give the agent only its own secrets."
+  :transient t
+  :description "only own secrets"
+  (interactive)
+  (my-agent-launch--update
+   :secrets (lambda (_)
+              (mapcar (lambda (n) (cons n (symbol-name n)))
+                      (my-agent-launch--own-names)))))
+
+(transient-define-suffix my-agent-launch-add-ssh ()
+  "Add an SSH key of the registry."
+  :transient t
+  :description "add SSH key"
+  (interactive)
+  (let* ((forms (my-agent-launch--registry))
+         (taken (plist-get my-agent-launch--state :ssh))
+         (names (mapcar (lambda (f) (symbol-name (cadr f)))
+                        (seq-remove (lambda (f) (memq (cadr f) taken))
+                                    (my-agent-launch--ssh-candidates forms))))
+         (completion-extra-properties
+          (list :annotation-function (my-agent-launch--annotate forms))))
+    (unless names (user-error "No more SSH keys in the registry"))
+    (let ((name (intern (completing-read "SSH key: " names nil t))))
+      (my-agent-launch--update :ssh (lambda (old) (append old (list name)))))))
+
+(transient-define-suffix my-agent-launch-remove-ssh ()
+  "Remove an SSH key from the launch."
+  :transient t
+  :description "remove SSH key"
+  (interactive)
+  (let ((keys (plist-get my-agent-launch--state :ssh)))
+    (unless keys (user-error "No SSH keys to remove"))
+    (let ((name (intern (completing-read "Remove SSH key: "
+                                         (mapcar #'symbol-name keys) nil t))))
+      (my-agent-launch--update :ssh (lambda (old) (delq name old))))))
+
+(transient-define-suffix my-agent-launch-add-mount ()
+  "Add a host directory to the launch."
+  :transient t
+  :description "add mount"
+  (interactive)
+  (let* ((dir (abbreviate-file-name
+               (directory-file-name
+                (read-directory-name "Mount directory: " nil nil t))))
+         (mode (intern (completing-read (format "%s mode: " dir)
+                                        '("ro" "rw") nil t nil nil "ro"))))
+    (my-agent-launch--update
+     :mounts (lambda (old)
+               (append (seq-remove (lambda (m) (equal (car m) dir)) old)
+                       (list (cons dir mode)))))))
+
+(transient-define-suffix my-agent-launch-remove-mount ()
+  "Remove an extra mount from the launch."
+  :transient t
+  :description "remove mount"
+  (interactive)
+  (let ((mounts (plist-get my-agent-launch--state :mounts)))
+    (unless mounts (user-error "No mounts to remove"))
+    (let ((dir (completing-read "Remove mount: " (mapcar #'car mounts) nil t)))
+      (my-agent-launch--update
+       :mounts (lambda (old) (seq-remove (lambda (m) (equal (car m) dir))
+                                         old))))))
+
+;; ------------------------------------------------------------------
+;; Commands: presets
+;; ------------------------------------------------------------------
+
+(transient-define-suffix my-agent-launch-load-preset ()
+  "Load a preset of this project."
+  :transient t
+  :description "load preset"
+  (interactive)
+  (let* ((root (plist-get my-agent-launch--state :root))
+         (presets (my-agent-launch--project-presets root)))
+    (unless presets
+      (user-error "No `my-agent-launch-presets' in %s.dir-locals.el" root))
+    (let ((name (completing-read "Preset: " (mapcar #'car presets) nil t)))
+      (setq my-agent-launch--state
+            (my-agent-launch--state-from-preset root
+                                                (assoc name presets))))))
+
+(transient-define-suffix my-agent-launch-save-preset ()
+  "Save the current configuration as a preset in .dir-locals.el."
+  :transient t
+  :description "save preset"
+  (interactive)
+  (let* ((root (plist-get my-agent-launch--state :root))
+         (presets (my-agent-launch--project-presets root))
+         (name (completing-read "Save as preset: " (mapcar #'car presets)
+                                nil nil nil nil
+                                (or (plist-get my-agent-launch--state :preset)
+                                    "default")))
+         (preset (my-agent-launch--state-to-preset
+                  name my-agent-launch--state))
+         (new (append (assoc-delete-all name (copy-alist presets))
+                      (list preset))))
+    (when (or (not (assoc name presets))
+              (y-or-n-p (format "Replace preset %s? " name)))
+      (let ((default-directory root))
+        (save-window-excursion
+          (add-dir-local-variable nil 'my-agent-launch-presets new)
+          (save-buffer)
+          (kill-buffer)))
+      (setq my-agent-launch--state
+            (plist-put my-agent-launch--state :preset name))
+      (message "Agent launch: preset %s saved in %s.dir-locals.el"
+               name (abbreviate-file-name root)))))
+
+;; ------------------------------------------------------------------
+;; Plan (stub launch)
+;; ------------------------------------------------------------------
+
+(defun my-agent-launch--plan (state)
+  "Return the launch plan of STATE as a plist.
+:program and :args are the command line, :env the variable names that
+would get values from KeePassXC, :notes free text.  No values."
+  (let* ((account (plist-get state :agent))
+         (tool (my-agent-launch--tool account))
+         (profile (my-agent-launch--profile account))
+         (root (plist-get state :root))
+         (vars (mapcar #'cdr (plist-get state :secrets)))
+         (mounts (plist-get state :mounts))
+         (ssh (plist-get state :ssh))
+         (acp (pcase tool
+                ("claude" '("claude-agent-acp"))
+                ("dsh" '("dsh" "--profile" "acp"))
+                (_ (list (concat tool "-acp"))))))
+    (pcase (plist-get state :isolation)
+      ('podman
+       (list :program (concat "run-" tool)
+             :args (append (list "--acp" "--account" profile)
+                           (mapcan (lambda (v) (list "--env" v)) vars)
+                           (mapcan (lambda (m)
+                                     (list "--volume"
+                                           (format "%s:%s:%s"
+                                                   (expand-file-name (car m))
+                                                   (expand-file-name (car m))
+                                                   (cdr m))))
+                                   mounts)
+                           (when ssh (list "--ssh-agent" "SOCKET")))
+             :env vars
+             :notes (append
+                     (when mounts
+                       '("--volume is not in sem-dev-container yet (patch)."))
+                     (when ssh
+                       '("--ssh-agent is not in sem-dev-container yet (patch).")))))
+      ('guix
+       (list :program "guix"
+             :args (append
+                    (list "shell" "--container" "--network"
+                          (concat "--share=" (directory-file-name root))
+                          (format "--share=STATE-DIR-OF-%s" account)
+                          "--expose=/var/guix/daemon-socket/socket")
+                    (mapcar (lambda (m)
+                              (format "--%s=%s"
+                                      (if (eq (cdr m) 'rw) "share" "expose")
+                                      (expand-file-name (car m))))
+                            mounts)
+                    (mapcar (lambda (v) (format "--preserve=^%s$" v)) vars)
+                    (when ssh '("--preserve=^SSH_AUTH_SOCK$"
+                                "--expose=SOCKET"))
+                    (list "-m" (format "MANIFEST-OF-%s" tool) "--")
+                    acp)
+             :env vars
+             :notes '("guix isolation is not implemented yet.")))
+      ('none
+       (list :program (car acp)
+             :args (cdr acp)
+             :env (append vars
+                          (list (format "CONFIG-DIR-OF-%s" account)))
+             :notes (append
+                     '("Runs on the host as you: no isolation.")
+                     (when mounts
+                       '("Mounts mean nothing on the host; ignored."))))))))
+
+(defun my-agent-launch--format-command (argv)
+  "Shell text of ARGV, one option (with its value) per line."
+  (let ((quote (lambda (a)
+                 (if (string-match-p "\\`[-A-Za-z0-9_@%+=:,./^$~]+\\'" a)
+                     a
+                   (shell-quote-argument a))))
+        (lines nil) (line nil))
+    (dolist (a argv)
+      (when (and line (string-prefix-p "-" a)
+                 ;; a lone option value stays on its option's line
+                 (not (and (= (length line) 1)
+                           (member (car line) '("--env" "--account"
+                                                "--volume" "--ssh-agent"
+                                                "-m")))))
+        (push (string-join (nreverse line) " ") lines)
+        (setq line nil))
+      (push (funcall quote a) line))
+    (when line (push (string-join (nreverse line) " ") lines))
+    (string-join (nreverse lines) " \\\n    ")))
+
+(defun my-agent-launch--plan-text (state)
+  "Human-readable text of the plan of STATE."
+  (let ((plan (my-agent-launch--plan state)))
+    (concat
+     "Agent launch plan (STUB: nothing was started)\n\n"
+     (format "Project:    %s\n" (plist-get state :root))
+     (format "Agent:      %s\n" (plist-get state :agent))
+     (format "Isolation:  %s\n\n"
+             (alist-get (plist-get state :isolation)
+                        my-agent-launch--isolation-names))
+     "Command:\n  "
+     (my-agent-launch--format-command
+      (cons (plist-get plan :program) (plist-get plan :args)))
+     "\n\nEnvironment of the process (values from KeePassXC at start):\n"
+     (or (mapconcat (lambda (v) (concat "  " v "\n")) (plist-get plan :env) "")
+         "")
+     (if (plist-get state :ssh)
+         (concat "\nssh-agent with: "
+                 (mapconcat #'symbol-name (plist-get state :ssh) ", ")
+                 "\n")
+       "")
+     (if-let* ((notes (plist-get plan :notes)))
+         (concat "\nNotes:\n"
+                 (mapconcat (lambda (n) (concat "  - " n)) notes "\n")
+                 "\n")
+       ""))))
+
+(defun my-agent-launch--show-plan (state)
+  "Show the plan of STATE in a buffer."
+  (with-current-buffer (get-buffer-create "*agent launch plan*")
+    (let ((inhibit-read-only t))
+      (erase-buffer)
+      (insert (my-agent-launch--plan-text state))
+      (goto-char (point-min))
+      (special-mode))
+    (display-buffer (current-buffer))))
+
+(transient-define-suffix my-agent-launch-show-plan ()
+  "Show what the launch would run, without starting it."
+  :transient t
+  :description "show plan"
+  (interactive)
+  (my-agent-launch--show-plan my-agent-launch--state))
+
+(transient-define-suffix my-agent-launch-start ()
+  "Launch the agent (STUB: shows the plan)."
+  :description "launch"
+  (interactive)
+  (let ((state my-agent-launch--state))
+    (puthash (plist-get state :root) (copy-tree state)
+             my-agent-launch--last-states)
+    (my-agent-launch--show-plan state)
+    (message "Agent launch: STUB, nothing started; see the plan")))
+
+;; ------------------------------------------------------------------
+;; Menu
+;; ------------------------------------------------------------------
+
+(transient-define-prefix my-agent-launch ()
+  "Configure and launch an ACP agent for this project."
+  :refresh-suffixes t
+  [:description my-agent-launch--header
+   ("a" my-agent-launch-cycle-agent)
+   ("i" my-agent-launch-cycle-isolation)]
+  [["Secrets"
+    :setup-children (lambda (children)
+                      (funcall (my-agent-launch--info-children
+                                #'my-agent-launch--secret-lines)
+                               children))
+    ("s" my-agent-launch-add-secret)
+    ("S" my-agent-launch-remove-secret)
+    ("0" my-agent-launch-reset-secrets)]]
+  [["SSH keys"
+    :setup-children (lambda (children)
+                      (funcall (my-agent-launch--info-children
+                                #'my-agent-launch--ssh-lines)
+                               children))
+    ("k" my-agent-launch-add-ssh)
+    ("K" my-agent-launch-remove-ssh)]
+   ["Mounts"
+    :setup-children (lambda (children)
+                      (funcall (my-agent-launch--info-children
+                                #'my-agent-launch--mount-lines)
+                               children))
+    ("m" my-agent-launch-add-mount)
+    ("M" my-agent-launch-remove-mount)]]
+  [["Preset"
+    ("p" my-agent-launch-load-preset)
+    ("P" my-agent-launch-save-preset)]
+   ["Launch"
+    ("d" my-agent-launch-show-plan)
+    ("RET" my-agent-launch-start)]]
+  (interactive)
+  (setq my-agent-launch--state
+        (my-agent-launch--initial-state (my-agent-launch--root)))
+  (transient-setup 'my-agent-launch))
+
+(provide 'desktop-agent-launch)
+;;; desktop-agent-launch.el ends here

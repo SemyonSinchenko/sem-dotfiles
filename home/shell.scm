@@ -85,6 +85,10 @@ command -v atuin >/dev/null && eval \"$(atuin init bash)\"
 command -v uv  >/dev/null && eval \"$(uv generate-shell-completion bash)\"
 command -v uvx >/dev/null && eval \"$(uvx --generate-shell-completion bash)\"
 
+# Prompt: user@host in bold green, the directory in bold blue (as before
+# guix home, whose default PS1 has no colours); keeps guix's [env] marker.
+PS1='\\[\\e[01;32m\\]\\u@\\h\\[\\e[00m\\]:\\[\\e[01;34m\\]\\w\\[\\e[00m\\]${GUIX_ENVIRONMENT:+ [env]}\\$ '
+
 # Emacs: vterm/ghostel - pass escape sequences through
 vterm_printf() {
   if [ -n \"$TMUX\" ] && { [ \"${TERM%%-*}\" = tmux ] || [ \"${TERM%%-*}\" = screen ]; }; then

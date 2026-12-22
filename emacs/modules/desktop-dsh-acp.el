@@ -22,7 +22,8 @@
 ;; The project root is resolved through the project perspective first,
 ;; then project.el, then `default-directory'.
 ;;
-;; `C-c a d r' / `o' ask which harness to run.  `k' / `R' / `n' / `f'
+;; `C-c a d r' opens the launch menu (desktop-agent-launch.el);
+;; `C-c a d p' / `o' ask which harness to run.  `k' / `R' / `n' / `f'
 ;; ask among the harnesses running in this project (no prompt when only
 ;; one runs).  `l' lists this project's sessions of all harnesses, and
 ;; `s' searches the project's transcripts with Consult.  Session
@@ -866,7 +867,9 @@ with prefix argument PROMPT-FOR-FILE, prompt for a project file."
 (transient-define-prefix my-dsh-acp-menu ()
   "ACP agents menu: DSH, Claude or Codex, chosen per command."
   [["ACP agents (DSH / Claude / Codex)"
-    ("r" "Run / focus agent" my-dsh-acp-open :transient nil)
+    ("r" "Launch agent…" my-agent-launch
+     :if (lambda () (fboundp 'my-agent-launch)))
+    ("p" "Run / focus agent (pick harness)" my-dsh-acp-open :transient nil)
     ("o" "Resume session by ID" my-dsh-acp-resume :transient nil)
     ("l" "List project sessions" my-dsh-acp-list-sessions :transient nil)
     ("s" "Search project transcripts" my-dsh-acp-search-transcripts

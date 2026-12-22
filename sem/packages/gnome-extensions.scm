@@ -16,6 +16,7 @@
   #:use-module (guix packages)
   #:use-module (guix download)
   #:use-module (guix gexp)
+  #:use-module (guix utils)
   #:use-module (guix build-system copy)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (gnu packages compression)
@@ -100,11 +101,33 @@
                  #:license license:gpl3+))
 
 (define-public gnome-shell-extension-gsconnect-ego
-  (ego-extension "gsconnect" "gsconnect@andyholmes.github.io" 74
-                 "13962adsq6bfi6kh48n39zy8v24mzagpa0kjfwz1k8x29y6kqa9h"
-                 #:synopsis "KDE Connect implementation for GNOME"
-                 #:home-page "https://github.com/GSConnect/gnome-shell-extension-gsconnect"
-                 #:license license:gpl2+))
+  (let ((base (ego-extension
+               "gsconnect" "gsconnect@andyholmes.github.io" 74
+               "13962adsq6bfi6kh48n39zy8v24mzagpa0kjfwz1k8x29y6kqa9h"
+               #:synopsis "KDE Connect implementation for GNOME"
+               #:home-page "https://github.com/GSConnect/gnome-shell-extension-gsconnect"
+               #:license license:gpl2+)))
+    (package
+      (inherit base)
+      (arguments
+       (substitute-keyword-arguments (package-arguments base)
+         ((#:phases phases)
+          #~(modify-phases #$phases
+              ;; GSConnect takes its schemas and translations from the
+              ;; extension directory only when that directory is under
+              ;; ~/.local/share/gnome-shell (utils/setup.js); otherwise it
+              ;; uses the /usr/local paths of config.js and fails to start.
+              ;; Point config.js at the extension directory in the store.
+              (add-after 'install 'patch-config
+                (lambda _
+                  (let ((dir (string-append
+                              #$output "/share/gnome-shell/extensions/"
+                              "gsconnect@andyholmes.github.io")))
+                    (substitute* (string-append dir "/config.js")
+                      (("/usr/local/share/glib-2.0/schemas")
+                       (string-append dir "/schemas"))
+                      (("/usr/local/share/locale")
+                       (string-append dir "/locale")))))))))))))
 
 (define-public gnome-shell-extension-just-perfection-ego
   (ego-extension "just-perfection" "just-perfection-desktop@just-perfection" 38

@@ -218,6 +218,7 @@
              (desktop-ocr . my-desktop-enable-ocr)
              (desktop-dsh . my-desktop-enable-dsh)
              (desktop-dsh-acp . my-desktop-enable-dsh-acp)
+             (desktop-agent-launch . my-desktop-enable-dsh-acp)
              (desktop-mas . my-desktop-enable-mas)
              (desktop-work . my-desktop-enable-work)
              (desktop-agents . my-desktop-enable-agents)

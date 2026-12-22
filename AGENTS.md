@@ -48,6 +48,13 @@ it. Memory holds no secret values: the same rules apply as for the repo.
 * Check: `bin/sysconfig-check.sh`, or `run-check --guix volume --
   bin/sysconfig-check.sh`. List the LOUD flags for the human in your report:
   secrets, activation, new URLs, hooks.
+* After every edit of a `.scm` file in `sem/`, `home/` or `agents/`, run the
+  Guile linter on the changed files before you hand the work over:
+  `bin/sysconfig-check.sh gulie FILE…` (a few seconds on a warm store). It
+  reads every form, so it catches unbalanced parentheses and unbound
+  variables that would otherwise surface only in a long build on the host.
+  If Guix is not available, write `UNVERIFIED: gulie not run (no Guix)` in
+  the report next to the changed files.
 
 ## Forbidden
 * Committing, pushing, or changing `.git` (it is mounted read-only). The

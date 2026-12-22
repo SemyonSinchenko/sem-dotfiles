@@ -301,7 +301,10 @@
 ;;       ln -s ~/sem-dev-container/bins/run-claude ~/.local/bin/run-claude
 ;;       ln -s ~/sem-dev-container/bins/run-codex ~/.local/bin/run-codex
 ;;     Codex logs in once: run-codex --exec codex login --device-auth.
-;;     C-c a d r asks DSH, Claude or Codex, then opens/focuses that
+;;     C-c a d r opens the launch menu (agent account, isolation,
+;;     secrets from the registry, SSH keys, mounts, presets in
+;;     .dir-locals.el; a prototype: RET only shows the plan).
+;;     C-c a d p asks DSH, Claude or Codex, then opens/focuses that
 ;;     agent for this perspective through agent-shell (run-dsh /
 ;;     run-claude / run-codex --acp); a new shell always starts a new
 ;;     session.  C-c a d o resumes a session by ID, C-c a d l lists
