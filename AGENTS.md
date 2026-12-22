@@ -90,4 +90,12 @@ it. Memory holds no secret values: the same rules apply as for the repo.
   `(current-filename)`. Non-module files under `-L .` must not end in `.scm`.
 * Code comments must make sense on their own and never refer to reports in
   memory: a reader of the repository does not have them.
+* Commands for the human to run on the host or in a VM (build, deploy,
+  install, check, roll back) are given as `make` targets whenever the
+  `Makefile` has one (`make help` lists them), e.g. `make os-deploy`, not
+  `bin/install-os.sh build`; `make home-reconfigure`, not
+  `guix time-machine … home reconfigure`. The targets carry the right
+  defaults (the pin, `--no-offload`, `BUILD_NETWORK=host`). Give a raw
+  command only when no target covers the step, and say so. The same goes
+  for checklists in `.agents/memory/checklists/`.
 * Every report to the human ends with a section of questions for the human.
