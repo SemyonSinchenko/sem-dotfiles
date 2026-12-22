@@ -550,7 +550,11 @@ against store libraries, with the .desktop file and icon installed.")
      (list
       ;; A pure Java (NetBeans platform) application: the bundled JRE is
       ;; dropped for openjdk@17 from Guix.  JOGL unpacks its natives at run
-      ;; time and loads libGL with dlopen, hence LD_LIBRARY_PATH.
+      ;; time and loads libGL with dlopen, hence LD_LIBRARY_PATH.  No
+      ;; wrap-program: the launcher reads etc/$(basename $0).conf (with
+      ;; --branding gephi), and a renamed .gephi-real starts the bare
+      ;; NetBeans Platform.  The conf is sourced by the launcher, so the
+      ;; variable is exported from there.
       #:install-plan
       #~'(("." "share/gephi"
            #:exclude-regexp ("^\\./jre-x64/" "\\.exe$" "^\\./flathub/")))
@@ -562,13 +566,13 @@ against store libraries, with the .desktop file and icon installed.")
                 (substitute* (string-append dir "/etc/gephi.conf")
                   (("^jdkhome=.*")
                    (string-append "jdkhome=\"" #$(this-package-input "openjdk")
-                                  "\"\n")))
+                                  "\"\n"
+                                  "export LD_LIBRARY_PATH=\""
+                                  #$(this-package-input "mesa") "/lib"
+                                  "${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n")))
                 (mkdir-p (string-append #$output "/bin"))
                 (symlink (string-append dir "/bin/gephi")
                          (string-append #$output "/bin/gephi"))
-                (wrap-program (string-append dir "/bin/gephi")
-                  `("LD_LIBRARY_PATH" prefix
-                    (,(string-append #$(this-package-input "mesa") "/lib"))))
                 (install-file "flathub/org.gephi.Gephi.desktop"
                               (string-append #$output "/share/applications"))
                 (substitute* (string-append
