@@ -44,6 +44,23 @@ fi
                    `(("ghostty/config"
                       ,(local-file (string-append %repo "/dotfiles/ghostty/config")
                                    "ghostty-config"))))
+   ;; ghostty's terminfo entries (TERM=xterm-ghostty) into ~/.terminfo.
+   ;; The host has them from the ghostty rpm (os/Containerfile), but
+   ;; toolbox containers (Fedora images without them) and programs linked
+   ;; against Guix's ncurses 6.2 look elsewhere; both read ~/.terminfo, and
+   ;; toolbox shares $HOME.  Copied, not linked: inside a toolbox /usr is
+   ;; the container's.  No-op where ghostty is not installed.
+   (simple-service 'ghostty-terminfo home-activation-service-type
+                   #~(for-each
+                      (lambda (entry)
+                        (let ((src (string-append "/usr/share/terminfo/" entry))
+                              (dst (string-append (getenv "HOME")
+                                                  "/.terminfo/" entry)))
+                          (when (file-exists? src)
+                            ((@ (guix build utils) mkdir-p) (dirname dst))
+                            (copy-file src dst)
+                            (chmod dst #o644))))
+                      '("x/xterm-ghostty" "g/ghostty")))
    ;; ECA server (eca-bin; Emacs IDE): providers and models.  The key is
    ;; ${env:ZAI_API_KEY}, given to emacs-ide by its sem-secrets wrapper.
    (simple-service 'eca-config home-xdg-configuration-files-service-type

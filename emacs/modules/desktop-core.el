@@ -98,6 +98,8 @@
                                  "-selection" "clipboard" "-in"))))
     (when proc
       (setq my-desktop--clipboard-copy-proc proc)
+      ;; wl-copy is told the text is UTF-8; send it as UTF-8.
+      (set-process-coding-system proc 'utf-8 'utf-8)
       (process-send-string proc text)
       (process-send-eof proc))))
 
@@ -107,14 +109,17 @@
     ('wayland
      (condition-case nil
          (with-temp-buffer
-           (call-process "wl-paste" nil t nil "--no-newline")
+           ;; The clipboard text is UTF-8 whatever the locale says.
+           (let ((coding-system-for-read 'utf-8))
+             (call-process "wl-paste" nil t nil "--no-newline"))
            (buffer-string))
        (error nil)))
     ('x11
      (condition-case nil
          (with-temp-buffer
-           (call-process "xclip" nil t nil
-                         "-selection" "clipboard" "-out")
+           (let ((coding-system-for-read 'utf-8))
+             (call-process "xclip" nil t nil
+                           "-selection" "clipboard" "-out"))
            (buffer-string))
        (error nil)))))
 
@@ -124,9 +129,17 @@
  (my-desktop--clipboard-backend
   (setq interprogram-cut-function #'my-desktop--clipboard-copy)
   (if (display-graphic-p)
-      ;; GUI builds paste natively; keep that path untouched.
-      (message "[desktop] clipboard: copies via %s, paste native"
-               my-desktop--clipboard-backend)
+      ;; GUI builds paste natively.  wl-copy offers only
+      ;; text/plain;charset=utf-8, so the default request order
+      ;; (UTF8_STRING, COMPOUND_TEXT, STRING, ...) ends at STRING,
+      ;; which Emacs decodes as Latin-1: Cyrillic copied by Emacs
+      ;; itself came back as mojibake on C-y.  Ask for the UTF-8
+      ;; MIME type first.
+      (progn
+        (setq x-select-request-type
+              '(text/plain\;charset=utf-8 UTF8_STRING COMPOUND_TEXT STRING))
+        (message "[desktop] clipboard: copies via %s, paste native"
+                 my-desktop--clipboard-backend))
     (setq interprogram-paste-function #'my-desktop--clipboard-paste)
     (message "[desktop] clipboard bridge: %s" my-desktop--clipboard-backend)))
  ;; No bridge: native handling only; warn in terminal, where it

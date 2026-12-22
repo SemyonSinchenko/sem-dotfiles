@@ -94,14 +94,25 @@ x86_64-linux-glibc (the os/cpu/libc fields in package-lock.json)."
      pkgs)))
 
 (define* (npm-app-builder sources package-name bins
-                          #:key (node node-lts) (patchelf-libs '()))
+                          #:key (node node-lts) (patchelf-libs '())
+                          (environment '()) (post-install #f))
   "Build gexp (trivial-build-system): unpack SOURCES (from
 npm-lock-sources) into $out/lib/node_modules at the lockfile paths — which
 is exactly the `npm ci` layout — and create
 $out/bin/<name> → `exec node <js>`.
 BINS is a list of (name . js-path inside package PACKAGE-NAME).  Install
 scripts are not run (as with --ignore-scripts).  PATCHELF-LIBS (glibc
-first): native ELFs from optionalDependencies are relinked to the store."
+first): native ELFs from optionalDependencies are relinked to the store.
+ENVIRONMENT is a list of (VARIABLE . VALUE) that the bin wrappers export
+unless the caller has set VARIABLE.  POST-INSTALL is a gexp run last,
+with the same modules (e.g. to generate shell completions with the
+installed bin)."
+  (define exports
+    (string-concatenate
+     (map (match-lambda
+            ((var . value)
+             (string-append "export " var "=\"${" var "-" value "}\"\n")))
+          environment)))
   (with-imported-modules '((guix build utils) (guix elf))
     #~(begin
         (use-modules (guix build utils) (guix elf) (ice-9 popen)
@@ -132,10 +143,15 @@ first): native ELFs from optionalDependencies are relinked to the store."
              (let ((w (string-append bin "/" (car b))))
                (call-with-output-file w
                  (lambda (p)
-                   (format p "#!~a/bin/sh~%exec ~a/bin/node ~a/node_modules/~a/~a \"$@\"~%"
-                           #$bash-minimal #$node lib #$package-name (cdr b))))
+                   #$(if (string-null? exports)
+                         #~(format p "#!~a/bin/sh~%exec ~a/bin/node ~a/node_modules/~a/~a \"$@\"~%"
+                                   #$bash-minimal #$node lib #$package-name (cdr b))
+                         #~(format p "#!~a/bin/sh~%~aexec ~a/bin/node ~a/node_modules/~a/~a \"$@\"~%"
+                                   #$bash-minimal #$exports #$node lib
+                                   #$package-name (cdr b)))))
                (chmod w #o555)))
-           '#$bins)))))
+           '#$bins)
+          #$@(if post-install #~(#$post-install) #~())))))
 
 ;;; -------------------------------------------------------------- python
 

@@ -76,7 +76,9 @@
          ;; ocr (open-code-review, C-c g r; also in the shell)
          ty-bin markitdown trafilatura prettier open-code-review-bin
          ;; orgnote-cli: OrgNote sync of the Emacs Desktop
-         orgnote-cli)))
+         orgnote-cli
+         ;; openspec: spec-driven changes (openspec/ in projects)
+         openspec)))
 
 (define (dconf-branch path)
   ;; "/org/gnome/desktop/interface/" → dconf/org-gnome-desktop-interface.ini.

@@ -225,11 +225,13 @@
     ('wayland
      (let ((process-connection-type nil))
        (let ((proc (start-process "wl-copy" nil "wl-copy" "--type" "text/plain;charset=utf-8")))
+         (set-process-coding-system proc 'utf-8 'utf-8)
          (process-send-string proc text)
          (process-send-eof proc))))
     ('x11
      (let ((process-connection-type nil))
        (let ((proc (start-process "xclip" nil "xclip" "-selection" "clipboard" "-in")))
+         (set-process-coding-system proc 'utf-8 'utf-8)
          (process-send-string proc text)
          (process-send-eof proc))))))
 
@@ -239,13 +241,16 @@
     ('wayland
      (condition-case nil
          (with-temp-buffer
-           (call-process "wl-paste" nil t nil "--no-newline")
+           ;; The clipboard text is UTF-8 whatever the locale says.
+           (let ((coding-system-for-read 'utf-8))
+             (call-process "wl-paste" nil t nil "--no-newline"))
            (buffer-string))
        (error nil)))
     ('x11
      (condition-case nil
          (with-temp-buffer
-           (call-process "xclip" nil t nil "-selection" "clipboard" "-out")
+           (let ((coding-system-for-read 'utf-8))
+             (call-process "xclip" nil t nil "-selection" "clipboard" "-out"))
            (buffer-string))
        (error nil)))
     (_ nil)))

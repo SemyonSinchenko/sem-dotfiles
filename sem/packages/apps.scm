@@ -95,6 +95,54 @@ OrgNote server.  The npm tree is laid out from package-lock.json, and every
 tarball is verified against the integrity value in the lockfile.")
     (license license:expat)))
 
+(define-public openspec
+  ;; Spec-driven development CLI; the multi-agent openspec flow
+  ;; (Emacs Desktop, C-c a m o) works on its openspec/ directory.
+  (package
+    (name "openspec")
+    (version "2.4.2")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (npm-app-builder
+            (npm-lock-sources (string-append %lock-root
+                                             "/openspec/package-lock.json"))
+            "@fission-ai/openspec"
+            '(("openspec" . "bin/openspec.js"))
+            ;; Quiet by default; a variable set by the caller wins.
+            ;; Telemetry: anonymous usage stats sent upstream.  Update
+            ;; check: asks the npm registry and offers a self-update that
+            ;; would bypass Guix.  Completion tip: the completions below
+            ;; are installed, but where openspec does not look.
+            #:environment '(("OPENSPEC_TELEMETRY" . "0")
+                            ("OPENSPEC_NO_UPDATE_CHECK" . "1")
+                            ("OPENSPEC_NO_COMPLETIONS" . "1"))
+            ;; Bash completions from the CLI itself (`completion install'
+            ;; would write into ~/.local/share).  bash-completion loads
+            ;; them from the profile's share/ on XDG_DATA_DIRS.
+            #:post-install
+            #~(let ((dir (string-append
+                          #$output "/share/bash-completion/completions")))
+                (mkdir-p dir)
+                (setenv "HOME" "/tmp")
+                (let* ((port (open-pipe* OPEN_READ
+                                         (string-append #$output "/bin/openspec")
+                                         "completion" "generate" "bash"))
+                       (script (get-bytevector-all port)))
+                  (unless (zero? (status:exit-val (close-pipe port)))
+                    (error "openspec completion generate failed"))
+                  (call-with-output-file (string-append dir "/openspec")
+                    (lambda (out) (put-bytevector out script))))))))
+    (inputs (list node-lts))
+    (home-page "https://github.com/Fission-AI/OpenSpec")
+    (synopsis "Spec-driven development for AI coding assistants")
+    (description "OpenSpec keeps change proposals, specs and tasks in an
+openspec/ directory of the project and drives AI coding assistants through
+them.  The npm tree is laid out from package-lock.json, and every tarball is
+verified against the integrity value in the lockfile.")
+    (license license:expat)))
+
 ;;; ----------------------------------------------------------------- jvm
 
 (define-public metals-v2
