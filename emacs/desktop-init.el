@@ -60,6 +60,13 @@
   "Directory holding this file (the desktop config root).")
 
 (add-to-list 'load-path (expand-file-name "modules" my-desktop--dir))
+;; Started with -q but without --init-directory (e.g. a stale shortcut
+;; `emacs -q -l ~/.emacs.d/desktop-init.el'), `user-emacs-directory' is
+;; the config itself, a working copy in git: keep the state out of it,
+;; in the same place early-init.el and the launchers use.
+(when (file-equal-p user-emacs-directory my-desktop--dir)
+  (setq user-emacs-directory
+        (expand-file-name "emacs/" (or (getenv "XDG_DATA_HOME") "~/.local/share/"))))
 (make-directory user-emacs-directory t)
 
 (defun my-desktop--warn (format &rest args)
@@ -77,8 +84,10 @@
   (seq-find #'file-exists-p names))
 
 (let ((cfg (my-desktop--find
-            (list (expand-file-name "desktop-config.el" user-emacs-directory)
-                  (expand-file-name "desktop-config.el" my-desktop--dir)))))
+            ;; The config (code, in git) wins over a stray copy in the
+            ;; state directory (`user-emacs-directory').
+            (list (expand-file-name "desktop-config.el" my-desktop--dir)
+                  (expand-file-name "desktop-config.el" user-emacs-directory)))))
   (if cfg
       (condition-case err
           (load cfg nil t)          ; never byte-compile the user file
@@ -136,6 +145,7 @@
 
 ;; Under sysconfig packages come only from the Guix profile.
 (require 'sem-guix-packages)
+(require 'sem-state-files)   ; file~, #file#, .#file into the state directory
 (require 'package)
 (add-to-list 'package-archives
              '("nongnu" . "https://elpa.nongnu.org/nongnu/") t)

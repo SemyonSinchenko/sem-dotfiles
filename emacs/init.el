@@ -35,6 +35,7 @@
 ;; 5. MODULE LOADING
 ;; Order matters: package manager first, then UI, then the rest
 (require 'sem-guix-packages) ;; Under sysconfig: packages only from Guix
+(require 'sem-state-files)   ;; file~, #file#, .#file into the state directory
 (require 'core-package)    ;; Most important: MELPA and use-package
 (require 'core-ui)         ;; User interface / appearance
 (require 'core-keys)       ;; Common keybindings

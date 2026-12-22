@@ -64,6 +64,13 @@
 ;; Package setup (minimal dependency surface).  Under sysconfig packages
 ;; come only from the Guix profile (modules/sem-guix-packages.el).
 (defvar my-minimal--dir (file-name-directory (or load-file-name buffer-file-name)))
+;; Started with -q but without --init-directory, `user-emacs-directory' is
+;; the config itself, a working copy in git: keep the state out of it, in
+;; the same place early-init.el and the launchers use.
+(when (file-equal-p user-emacs-directory my-minimal--dir)
+  (setq user-emacs-directory
+        (expand-file-name "emacs/" (or (getenv "XDG_DATA_HOME") "~/.local/share/")))
+  (make-directory user-emacs-directory t))
 (add-to-list 'load-path (expand-file-name "modules" my-minimal--dir))
 (require 'sem-guix-packages)
 (require 'package)

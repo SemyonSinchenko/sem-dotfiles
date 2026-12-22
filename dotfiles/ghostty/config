@@ -1,7 +1,7 @@
 # ghostty — static config (a file in the store, symlinked into ~/.config).
 # EXAMPLE: the live ~/.config/ghostty/config has not been captured yet;
 # copy its contents over from the host.
-theme = catppuccin-mocha
+theme = Catppuccin Mocha
 font-family = JetBrains Mono
 font-size = 12
 shell-integration = bash

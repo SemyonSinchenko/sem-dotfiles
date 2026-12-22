@@ -26,7 +26,11 @@
 set -eu
 d=$HOME/.local/state/searxng
 mkdir -p \"$d/config\" \"$d/data\"
-cp -fL \"${XDG_CONFIG_HOME:-$HOME/.config}/searxng/settings.yml\" \"$d/config/settings.yml\"
+# The container chowns config/ and data/ to its own user (a subuid on the
+# host), so the copy runs inside the rootless user namespace, where that
+# owner is reachable.  0644: the container user must read the file.
+/usr/bin/podman unshare sh -c 'rm -f \"$1\" && cp -L \"$2\" \"$1\" && chmod 0644 \"$1\"' sh \\
+  \"$d/config/settings.yml\" \"${XDG_CONFIG_HOME:-$HOME/.config}/searxng/settings.yml\"
 if [ ! -s \"$d/searxng.env\" ]; then
   umask 077
   printf 'SEARXNG_SECRET=%s\\n' \"$(od -An -tx1 -N32 /dev/urandom | tr -d ' \\n')\" > \"$d/searxng.env\"

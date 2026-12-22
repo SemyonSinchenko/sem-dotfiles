@@ -5,7 +5,7 @@
 ;;; the EGO builds for its version: extension-info?uuid=<uuid>&shell_version=<N>
 ;;; gives the version number; the zip below is that version.  The package
 ;;; holds share/gnome-shell/extensions/<uuid> with compiled schemas;
-;;; home/gnome.scm links it into ~/.local/share/gnome-shell/extensions and
+;;; home/gnome.scm puts it into the Home profile (a system data dir) and
 ;;; dconf/org-gnome-shell.ini enables it.
 ;;;
 ;;; Update for a new GNOME release: for each uuid,

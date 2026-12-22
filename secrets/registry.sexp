@@ -268,7 +268,7 @@
   :fingerprint "601B77EFDFAEE1712604D66A302AE33B2F4269CB"
   :registered-at ((github-gpg-key unknown))
   :consumers (git:commit-signing)
-  :note "user.signingkey points to the encryption subkey 6A8E2E93B67D219B. Plan: replace with SSH signing (ssh-sign); old signatures on GitHub stay verified."
+  :note "user.signingkey points to the encryption subkey 6A8E2E93B67D219B. Kept (the human, 2026-12-22): changing the maintainer key would alarm downstream users. Set in home/secrets.scm; the passphrase is cached in the Secret Service by pinentry-gnome3."
   :expires "2029-08-24"
   :rotated "2026-08-25"
   :status live)

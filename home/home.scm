@@ -78,11 +78,16 @@
          ;; orgnote-cli: OrgNote sync of the Emacs Desktop
          orgnote-cli)))
 
-(define (dconf-branch name)
-  ;; dconf/org-gnome-desktop-interface.ini → /org/gnome/desktop/interface/
-  (cons (string-append "/" (string-join (string-split name #\-) "/") "/")
-        (local-file (string-append %repo "/dconf/" name ".ini")
-                    (string-append "dconf-" name ".ini"))))
+(define (dconf-branch path)
+  ;; "/org/gnome/desktop/interface/" → dconf/org-gnome-desktop-interface.ini.
+  ;; The path is given, not derived from the file name: dconf names have
+  ;; dashes of their own (settings-daemon, media-keys, input-sources).
+  (let ((name (string-join (string-tokenize
+                            path (char-set-complement (char-set #\/)))
+                           "-")))
+    (cons path
+          (local-file (string-append %repo "/dconf/" name ".ini")
+                      (string-append "dconf-" name ".ini")))))
 
 (home-environment
  (packages %packages)
@@ -108,14 +113,14 @@
     (service home-systemd-service-type %user-services)
     (service home-dconf-service-type
              (map dconf-branch
-                  '("org-gnome-desktop-background"
-                    "org-gnome-desktop-input-sources"
-                    "org-gnome-desktop-interface"
-                    "org-gnome-desktop-peripherals"
-                    "org-gnome-desktop-wm-preferences"
-                    "org-gnome-mutter"
-                    "org-gnome-settings-daemon-plugins-media-keys"
-                    "org-gnome-shell")))
+                  '("/org/gnome/desktop/background/"
+                    "/org/gnome/desktop/input-sources/"
+                    "/org/gnome/desktop/interface/"
+                    "/org/gnome/desktop/peripherals/"
+                    "/org/gnome/desktop/wm/preferences/"
+                    "/org/gnome/mutter/"
+                    "/org/gnome/settings-daemon/plugins/media-keys/"
+                    "/org/gnome/shell/")))
     (service home-toolchains-service-type
              (home-toolchains-configuration
               (toolchains
