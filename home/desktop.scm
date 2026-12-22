@@ -156,6 +156,12 @@
                    `(("librewolf/librewolf/librewolf.overrides.cfg"
                       ,(local-file (string-append %repo "/dotfiles/librewolf/librewolf.overrides.cfg")
                                    "librewolf.overrides.cfg"))))
+   ;; LibreWolf (like Firefox) ties the default profile to the install
+   ;; directory, and a Guix upgrade moves it to a new store path: without
+   ;; this, every upgrade starts with a new empty profile.  With it the
+   ;; profile marked Default=1 in profiles.ini is used.
+   (simple-service 'librewolf-legacy-profiles home-environment-variables-service-type
+                   '(("MOZ_LEGACY_PROFILES" . "1")))
 
    ;; --- Nyxt: configuration from dotfiles/nyxt/ (dotfiles/nyxt/README.md)
    (simple-service 'nyxt-config home-xdg-configuration-files-service-type
