@@ -127,7 +127,6 @@
   :vault "Dev/GitHub/auth"
   :public "secrets/ssh/github-auth.pub"
   :public-fingerprint "SHA256:0b+nGUfa1g6nCcA2ZBm2H7MpmIGxgwcda0Vkn2iVWo8"
-  :file "~/.ssh/github"
   :registered-at ((github-account-key "main" 99129948))
   :consumers (git:github)
   ;; Directories where git uses this key (includeIf).  Default: all clones
@@ -144,7 +143,6 @@
   :vault "Infra/VPS/hetzner/SEM_ASSISTANT"
   :public "secrets/ssh/hetzner-vps.pub"
   :public-fingerprint "SHA256:SJdfBGfgbhPEzR96w9bAkbkK6zsq/72Yxd3i0P9aDVw"
-  :file "~/.ssh/id_ed25519_hetzner"
   :registered-at ((authorized-keys "root@37.27.243.116"))
   :consumers (ssh:root@37.27.243.116 server:sem-assistant)
   :rotate-every 90
@@ -157,7 +155,6 @@
   :vault "Infra/VPS/ruvds/SNIKKET"
   :public "secrets/ssh/ruvds.pub"
   :public-fingerprint "SHA256:5wy0+OYnbukIE4DZUHJivsfp/EVaTes7oObDVWbqYt4"
-  :file "~/.ssh/ruvds_rsa"
   :registered-at ((authorized-keys "root@45.142.36.163"))
   :consumers (ssh:root@45.142.36.163 server:snikket)
   :note "The RuVDS VPS runs the Snikket XMPP server (Dino is its client); confirmed alive by the human 2026-12-20. RSA-4096; to rotate to ed25519: add the new key to authorized_keys, test login, remove the old one."
@@ -167,7 +164,6 @@
 (secret aws-fs-benchmark
   :kind ssh-auth
   :vault "Infra/AWS/fs-benchmark"
-  :file "~/.ssh/fs-benchmark.pem"
   :registered-at ((aws-ec2-key-pair "fs-benchmark"))
   :consumers (ssh:ec2-54-89-97-36.compute-1.amazonaws.com)
   :question "Is the benchmark instance still needed? If not, delete the key pair in AWS."

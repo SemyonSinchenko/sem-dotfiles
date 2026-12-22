@@ -13,7 +13,7 @@
 ;;; - ~/.config/git/config (includeIf) + ~/.config/git/keys/*.inc;
 ;;; - ~/.gnupg/gpg-agent.conf: commit signing with the GPG key of the
 ;;;   registry entry gpg-git-signing;
-;;; - ~/.ssh/config, ~/.ssh/keys/*.pub;
+;;; - ~/.ssh/config (a copy, see ssh-config-activation), ~/.ssh/keys/*.pub;
 ;;; - activation: account state directories (0700) + static files in them.
 ;;; Removing a form from the registry -> after `home build' the key is gone
 ;;; from all consumers.
@@ -194,6 +194,11 @@
                           "[merge]\n    conflictStyle = zdiff3\n"
                           ;; github.user as in the pre-Guix ~/.gitconfig.
                           "[github]\n    user = SemyonSinchenko\n"
+                          ;; Clones by HTTPS URL fetch anonymously but push
+                          ;; over SSH with the KeePassXC key (Host github.com
+                          ;; in ~/.ssh/config); GitHub refuses password pushes.
+                          "[url \"git@github.com:\"]\n"
+                          "    pushInsteadOf = https://github.com/\n"
                           (git-config-includes %registry)))
    (map (match-lambda
           ((file . text)
@@ -202,13 +207,29 @@
         (git-include-files %registry))))
 
 (define (ssh-files)
-  (cons
-   (list ".ssh/config" (plain-file "ssh-config" (ssh-config %registry)))
-   (map (match-lambda
-          ((file . path)
-           (list (string-append ".ssh/keys/" file)
-                 (local-file path (string-append "ssh-" file)))))
-        (public-key-files %registry %repo))))
+  (map (match-lambda
+         ((file . path)
+          (list (string-append ".ssh/keys/" file)
+                (local-file path (string-append "ssh-" file)))))
+       (public-key-files %registry %repo)))
+
+(define (ssh-config-activation)
+  ;; ~/.ssh/config is a copy, not a link into the store: the host's ssh
+  ;; refuses a config file owned by anyone but the user or root, and store
+  ;; files belong to the build user of an unprivileged guix-daemon.  The
+  ;; copy is renamed into place, so an old link is replaced, not written
+  ;; through.
+  (let ((config (plain-file "ssh-config" (ssh-config %registry))))
+    #~(let* ((dir (string-append (getenv "HOME") "/.ssh"))
+             (dst (string-append dir "/config"))
+             (tmp (string-append dst ".guix-new")))
+        (unless (file-exists? dir)
+          (mkdir dir #o700))
+        (when (file-exists? tmp)
+          (delete-file tmp))
+        (copy-file #$config tmp)
+        (chmod tmp #o600)
+        (rename-file tmp dst))))
 
 (define %secret-services
   (list
@@ -217,6 +238,8 @@
                            (git-files) (ssh-files)))
    (simple-service 'sem-agent-accounts home-activation-service-type
                    (accounts-activation))
+   (simple-service 'sem-ssh-config home-activation-service-type
+                   (ssh-config-activation))
    ;; The passphrase prompt is pinentry-gnome3 with libsecret: tick
    ;; "Save in password manager" once and the passphrase is kept in the
    ;; Secret Service, i.e. in KeePassXC; later signatures need no prompt

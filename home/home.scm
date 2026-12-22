@@ -42,7 +42,10 @@
    ;; main channel
    (specifications->packages
     '("coreutils" "findutils" "grep" "sed" "gawk" "diffutils" "less"
-      "git" "openssh" "curl" "make" "eza" "bat" "fd" "fzf" "jq" "nnn"
+      ;; No openssh: the host's /usr/bin/ssh is used.  Guix's ssh reads
+      ;; Fedora's /etc/ssh/ssh_config, whose crypto-policies include has
+      ;; Fedora-only options (GSSAPIKexAlgorithms), and stops there.
+      "git" "curl" "make" "eza" "bat" "fd" "fzf" "jq" "nnn"
       "bottom" "atuin" "poetry" "pre-commit"
       "podman-compose" "maven" "node" "nss-certs" "libsecret" "awscli@2"
       ;; difftastic: git diff.external (home/secrets.scm) and difftastic.el
