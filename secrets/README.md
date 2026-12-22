@@ -6,11 +6,30 @@ phone; it is never in git (`*.kdbx` in `.gitignore` and the `forbidden-files`
 hook). Restoring the system needs the repository and this file.
 Programs get values from KeePassXC over the Secret Service (D-Bus
 `org.freedesktop.secrets`), not from the file: KeePassXC is the session's
-Secret Service (oo7 is masked by `home/desktop.scm`), the database must be
-unlocked, and its root group exposed (Database Settings → Secret Service
-Integration), so that item paths match the `:vault` values. This directory holds metadata: what each secret
+Secret Service (oo7 is masked by `home/desktop.scm`) and the database must be
+unlocked. This directory holds metadata: what each secret
 is, where it lives in the database, who consumes it, where it is registered and
 when to rotate it.
+
+## Database layout: the Secret Service group
+
+KeePassXC exposes one group of the database over the Secret Service
+(Database Settings → Secret Service Integration): `Root/Secret-Service-Integration`.
+Programs see only that group, and KeePassXC resolves the `Path` attribute
+relative to it. Two levels inside it:
+
+* entries **directly** in the group are the applications' own tokens (Chrome
+  and Slack "Safe Storage", portal tokens, the Nextcloud client): KeePassXC
+  puts every item an application creates there. Disposable;
+* **subgroups** hold the secrets that programs read by `:vault`: every `env`
+  secret and `kitsu-auth`. `:vault "AI/deepseek/DEEPSEEK_API_KEY"` is the
+  entry `Root/Secret-Service-Integration/AI/deepseek/DEEPSEEK_API_KEY`
+  (`secret-tool lookup Path /AI/deepseek/DEEPSEEK_API_KEY`).
+
+Everything else (SSH and GPG keys, Maven tokens, logins only the human uses)
+stays outside, at `Root/<:vault>`, invisible to Secret Service clients.
+`sem-kdbx-check` follows the same rule: an `env` entry outside the group is
+an error.
 
 | File | What | Written by |
 |---|---|---|
@@ -33,7 +52,7 @@ The registry is **pure data**. Guix (`sem/secrets/registry.scm`) and Emacs
 |---|---|---|
 | `:kind` | symbol | `env`, `ssh-auth`, `ssh-sign`, `gpg`, `file`, `oauth-state` |
 | `:status` | symbol | `live`, `alias`, `quarantine`, `revoke`, `eval` (see below) |
-| `:vault` | string | KeePassXC entry path "group/title"; no spaces, words joined by `-` (`Infra/Nextcloud/desktop-app-password`); checked on read |
+| `:vault` | string | KeePassXC entry path "group/title"; no spaces, words joined by `-` (`Infra/Nextcloud/desktop-app-password`); checked on read. For secrets read by programs, relative to the Secret Service group (see above) |
 | `:consumers` | list of symbols | who receives the secret (see "Consumers") |
 | `:alias-of` | symbol | for `alias`: name of the secret whose value is provided |
 | `:registered-at` | list | where it is registered: `(github-account-key "t" id)`, `(github-deploy-key "o/r" id)`, `(authorized-keys "host")`, `(provider "url")`, `(server-env "srv" "VAR")` |

@@ -34,9 +34,10 @@
 ;; gives every item the attribute Path = "/group/.../title": a leading
 ;; slash, relative to the group exposed to the Secret Service (KeePassXC
 ;; 2.8.0, src/fdosecrets/objects/Item.cpp, Item::path).  Registry :vault
-;; values have no leading slash; the wrappers add it.  Expose the database
-;; root, so that Path matches :vault.  Overridden by SEM_SECRET_LOOKUP (it
-;; gets "/<vault>").
+;; values have no leading slash; the wrappers add it.  The exposed group
+;; is Root/Secret-Service-Integration and :vault is relative to it
+;; (secrets/README.md, "Database layout").  Overridden by SEM_SECRET_LOOKUP
+;; (it gets "/<vault>").
 (define %lookup-command "secret-tool lookup Path")
 
 (define (consumer-command? sym)

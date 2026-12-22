@@ -170,16 +170,6 @@
   :rotated unknown
   :status quarantine)
 
-(secret vps-org-roam
-  :kind ssh-auth
-  :vault "Infra/VPS/hetzner/ORG_ROAM"
-  :file "~/.ssh/vps-org-roam"
-  :registered-at ()
-  :consumers ()
-  :note "Not in root's authorized_keys on the Hetzner VPS (checked by the human 2026-12-21: only hetzner-vps is there). Delete the KeePassXC entry and ~/.ssh/vps-org-roam, then remove this form."
-  :rotated unknown
-  :status revoke)
-
 ;;; AWS: admin access key (IAM, full rights), for the aws CLI of the
 ;;; human only.  The only consumer is the aws wrapper, so no agent launcher
 ;;; receives these keys; no ~/.aws/credentials file.  The region is set in

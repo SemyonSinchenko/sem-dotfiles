@@ -39,16 +39,16 @@
   #:use-module (gnu packages webkit)
   #:use-module (gnu packages xorg))
 
-(define %nyxt-commit "0fb5712014671173763bbe8fc874e59d19175783")
+(define %nyxt-commit "5ca1d0f400b23f17930cc785b23f1f35bcce6fbc") ;tag 5.3.3
 
-(define %nyxt-deps-release "5.3.0")
+(define %nyxt-deps-release "5.3.3")
 
 (define %nyxt-deps
   (origin
     (method url-fetch)
     (uri (string-append "https://github.com/atlas-engineer/nyxt/releases/download/"
                         %nyxt-deps-release "/nyxt-" %nyxt-deps-release "-ocicl.tar.gz"))
-    (sha256 (base32 "105dgqv45aspmzwpazzr9kzqgr822qzy4n5agxa4bl055g74drir"))))
+    (sha256 (base32 "1p1sz6rnhpz1svhpgqnl9wa2q2wblpfmdz7p9gkcqmvs7qk8k3pd"))))
 
 (define %build.lisp
   (local-file (string-append (dirname (search-path %load-path "sem/packages/nyxt.scm"))
@@ -58,7 +58,7 @@
 (define-public nyxt
   (package
     (name "nyxt")
-    (version (git-version "5.3.0" "0" %nyxt-commit))
+    (version "5.3.3")
     (source
      (origin
        (method git-fetch)
@@ -66,7 +66,7 @@
              (url "https://github.com/atlas-engineer/nyxt")
              (commit %nyxt-commit)))
        (file-name (git-file-name name version))
-       (sha256 (base32 "0s6zlyy4nyrxj81ly7ckq9xgsi1wk57c75k3pxcbi6iw2ccbp53c"))))
+       (sha256 (base32 "1n0b47iyf3xw49mgqhsqfwakanbv58vxiaswfy1ayvylk53wfcb9"))))
     (build-system gnu-build-system)
     (arguments
      (list

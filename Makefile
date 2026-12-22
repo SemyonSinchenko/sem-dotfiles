@@ -9,7 +9,7 @@
 #   make os-rebase                switch to it (keeps rpm-ostree layers)
 #   make os-verify                after the reboot
 # guix home:
-#   make home-build | home-reconfigure | home-rollback
+#   make home-dry-run | home-build | home-reconfigure | home-rollback
 #
 # Variables:
 #   BUILD_NETWORK=host   network of `podman build' RUN steps; podman's
@@ -95,7 +95,10 @@ os-status:                ## install-os phase journal and rpm-ostree status
 
 # ----------------------------------------------------------- guix home
 
-.PHONY: home-build home-reconfigure home-rollback dotfiles-backup check
+.PHONY: home-dry-run home-build home-reconfigure home-rollback dotfiles-backup check
+
+home-dry-run:             ## what home-reconfigure would download and build
+	$(HOME_ENV) $(TM) home build --dry-run -L . home/home.scm
 
 home-build:               ## guix home build (changes nothing)
 	$(HOME_ENV) $(TM) home build -L . home/home.scm

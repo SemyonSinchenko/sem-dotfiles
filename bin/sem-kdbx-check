@@ -23,6 +23,11 @@ sem-kdbx-check).  Without Guix:
 The registry is looked up in $SEM_SYSCONFIG, the checkout the script is
 in, or ~/sysconfig.
 
+Env entries are looked up below the group exposed over the Secret Service
+(SECRET_SERVICE_GROUP, --secret-service-group): KeePassXC resolves item
+paths relative to it.  Other entries may be there or at the same path from
+the root.
+
 The database password is read from the terminal (or SEM_KDBX_PASSWORD_FD,
 a file descriptor, for tests); a key file is given with --keyfile.
 """
@@ -49,6 +54,12 @@ def find_repo():
 
 REPO = find_repo()
 DEFAULT_DB = Path.home() / "Nextcloud" / "sem.kdbx"
+
+# The group exposed over the Secret Service (Database Settings -> Secret
+# Service Integration).  KeePassXC resolves the Path attribute relative to
+# it, so programs see `:vault' "AI/x/KEY" as SECRET_SERVICE_GROUP/AI/x/KEY.
+# Entries directly in this group are the applications' own tokens.
+SECRET_SERVICE_GROUP = "Secret-Service-Integration"
 
 # Statuses whose entries must exist; for the others a missing entry is
 # expected sooner or later (revoked, quarantined, undecided).
@@ -186,8 +197,11 @@ def fingerprint(value):
     return len(value), hashlib.sha256(value.encode()).hexdigest()[:12]
 
 
-def find_entry(kp, path):
+def find_entry(kp, path, base=None):
+    """Entry at PATH below the group BASE (a path from the root), or None."""
     *groups, title = path.split("/")
+    if base:
+        groups = base.split("/") + groups
     group = kp.root_group
     for name in groups:
         group = next((g for g in group.subgroups if g.name == name), None)
@@ -210,7 +224,10 @@ def open_db(db, keyfile):
         del password
 
 
-def check(entries, unplaced, hashes, kp, out):
+def check(entries, unplaced, hashes, kp, out, ss_group=SECRET_SERVICE_GROUP):
+    """Env entries are read by programs over the Secret Service, so they must
+    be below SS_GROUP; other kinds may be there or at the same path from the
+    root (they are read by the human)."""
     problems = 0
     def say(level, path, msg):
         nonlocal problems
@@ -221,10 +238,17 @@ def check(entries, unplaced, hashes, kp, out):
     for e in entries:
         path, required = e["path"], e["status"] in REQUIRED
         names = ", ".join(e["names"])
-        entry = find_entry(kp, path)
+        entry = find_entry(kp, path, ss_group)
+        if entry is None and e["kind"] != "env":
+            entry = find_entry(kp, path)
         if entry is None:
-            say("ERROR" if required else "INFO", path,
-                f"missing ({names}; status {e['status']})")
+            if e["kind"] == "env" and find_entry(kp, path) is not None:
+                say("ERROR" if required else "INFO", path,
+                    f"outside {ss_group}: programs cannot read it over the "
+                    f"Secret Service ({names})")
+            else:
+                say("ERROR" if required else "INFO", path,
+                    f"missing ({names}; status {e['status']})")
             continue
         if e["kind"] == "env":
             value = entry.password or ""
@@ -286,6 +310,8 @@ def main(argv=None):
     c = sub.add_parser("check", help="compare the database with the registry")
     c.add_argument("db", nargs="?", default=DEFAULT_DB)
     c.add_argument("--keyfile")
+    c.add_argument("--secret-service-group", default=SECRET_SERVICE_GROUP,
+                   help="group exposed over the Secret Service (path from the root)")
     args = ap.parse_args(argv)
 
     for f in (args.registry, args.hashes):
@@ -299,7 +325,8 @@ def main(argv=None):
         cmd_list(entries, unplaced, hashes, sys.stdout)
         return 0
     kp = open_db(args.db, args.keyfile)
-    problems = check(entries, unplaced, hashes, kp, sys.stdout)
+    problems = check(entries, unplaced, hashes, kp, sys.stdout,
+                     args.secret_service_group)
     print(f"\n{problems} problem(s)" if problems else "\nno problems", file=sys.stdout)
     return 1 if problems else 0
 

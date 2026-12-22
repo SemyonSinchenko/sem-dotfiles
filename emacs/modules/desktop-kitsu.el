@@ -135,28 +135,61 @@ kitsu answers an expired token with 500, not 401."
 ;; Authentication -----------------------------------------------------
 
 (defun my-kitsu--secret-tool (&rest args)
-  "Stdout of `secret-tool' ARGS, or nil when it fails or is missing."
-  (when (executable-find "secret-tool")
-    (with-temp-buffer
-      (and (eq 0 (apply #'call-process "secret-tool" nil (list t nil) nil args))
-           (buffer-string)))))
+  "Run `secret-tool' ARGS.  Return (OK . OUTPUT-OR-REASON).
+On success OUTPUT is stdout followed by stderr: `secret-tool search'
+prints the secret to stdout but the attribute.* lines to stderr.  On
+failure the reason is the exit status and stderr (never stdout: that
+may hold the secret)."
+  (if (not (executable-find "secret-tool"))
+      (cons nil (format "secret-tool is not on exec-path (%s)"
+                        (mapconcat #'identity exec-path ":")))
+    (let ((err-file (make-temp-file "kitsu-secret-tool")))
+      (unwind-protect
+          (with-temp-buffer
+            (let ((exit (apply #'call-process "secret-tool" nil
+                               (list t err-file) nil args)))
+              (if (eq exit 0)
+                  (progn
+                    (goto-char (point-max))
+                    (insert "\n")
+                    (insert-file-contents err-file)
+                    (cons t (buffer-string)))
+                (cons nil (format "secret-tool %s: exit %s%s" (car args) exit
+                                  (let ((e (string-trim
+                                            (with-temp-buffer
+                                              (insert-file-contents err-file)
+                                              (buffer-string)))))
+                                    (if (string-empty-p e) "" (concat ", " e))))))))
+        (delete-file err-file)))))
 
 (defun my-kitsu--credentials ()
   "Return (USER . PASSWORD) from `my-desktop-kitsu-secret-path'.
-The password comes from `secret-tool lookup', the user name from the
-UserName attribute that KeePassXC exports (`secret-tool search')."
+One `secret-tool search --unlock' prints both the secret and the
+UserName attribute.  It must be one process: KeePassXC grants access
+per client, every secret-tool run is a new client, and an item the
+client was not granted shows neither its secret nor its attributes."
   (let* ((path (or my-desktop-kitsu-secret-path
                    (user-error "Kitsu: my-desktop-kitsu-secret-path is not set")))
-         (password (my-kitsu--secret-tool "lookup" "Path" path))
-         (details (and password (> (length password) 0)
-                       (my-kitsu--secret-tool "search" "Path" path)))
-         (user (and details
-                    (string-match "^attribute\\.UserName = \\(.+\\)$" details)
-                    (string-trim (match-string 1 details)))))
-    (unless (and user (> (length user) 0))
-      (user-error "Kitsu: no login at %s in the Secret Service (KeePassXC locked, or the entry lacks a user name or password?)"
+         (search (my-kitsu--secret-tool "search" "--unlock" "Path" path))
+         (details (and (car search) (cdr search)))
+         (field (lambda (re)
+                  (and details (string-match re details)
+                       (string-trim (match-string 1 details)))))
+         (password (funcall field "^secret = \\(.+\\)$"))
+         (user (funcall field "^attribute\\.UserName = \\(.+\\)$")))
+    (setq details nil)
+    (unless (car search)
+      (user-error "Kitsu: cannot read Path %s: %s" path (cdr search)))
+    (unless (and password (> (length password) 0))
+      (user-error "Kitsu: no password for Path %s (access denied in KeePassXC, or no such entry)"
                   path))
+    (unless (and user (> (length user) 0))
+      (user-error "Kitsu: the entry at Path %s has no user name" path))
     (cons user password)))
+
+(defvar my-kitsu--login-error nil
+  "During `my-kitsu-dashboard': the login error, so that the other
+blocks fail at once instead of asking KeePassXC again.")
 
 (defun my-kitsu--login ()
   "Password-grant login; store the token in memory and return it."
@@ -185,7 +218,14 @@ UserName attribute that KeePassXC exports (`secret-tool search')."
 (defun my-kitsu--ensure-token ()
   "Return a valid token, logging in when needed."
   (when (or (null my-kitsu--token) (<= my-kitsu--token-expiry (float-time)))
-    (my-kitsu--login))
+    (when (consp my-kitsu--login-error)
+      (signal (car my-kitsu--login-error) (cdr my-kitsu--login-error)))
+    (condition-case err
+        (my-kitsu--login)
+      (error
+       (when (eq my-kitsu--login-error 'collect)
+         (setq my-kitsu--login-error err))
+       (signal (car err) (cdr err)))))
   my-kitsu--token)
 
 (defun my-kitsu--uid ()
@@ -306,6 +346,35 @@ Return a cons (ENTRIES . INCLUDED)."
 
 ;; Org rendering ------------------------------------------------------
 
+(defvar my-kitsu--block-errors 0
+  "Number of blocks that failed in the current dashboard refresh.")
+
+(defun my-kitsu--render (writer params)
+  "Call WRITER with PARAMS; on an error, show it inside the block.
+Org only says \"Error during update of dynamic block\" and leaves the
+block empty, so the reason (locked KeePassXC, failed login, HTTP
+status) is written into the block and echoed."
+  (condition-case err
+      (funcall writer params)
+    (error
+     (let ((msg (string-remove-prefix "Kitsu: "
+                                      (error-message-string err))))
+       (setq my-kitsu--block-errors (1+ my-kitsu--block-errors))
+       (insert (format "_Kitsu error: %s_\n" msg))
+       (message "Kitsu: %s" msg)))))
+
+(defun org-dblock-write:kitsu-library (params)
+  "Dynamic block kitsu-library; see `my-kitsu--write-library'."
+  (my-kitsu--render #'my-kitsu--write-library params))
+
+(defun org-dblock-write:kitsu-search (params)
+  "Dynamic block kitsu-search; see `my-kitsu--write-search'."
+  (my-kitsu--render #'my-kitsu--write-search params))
+
+(defun org-dblock-write:kitsu-trending (params)
+  "Dynamic block kitsu-trending; see `my-kitsu--write-trending'."
+  (my-kitsu--render #'my-kitsu--write-trending params))
+
 (defun my-kitsu--section-title (status)
   "Human title for a Kitsu STATUS."
   (pcase status
@@ -351,7 +420,7 @@ Return a cons (ENTRIES . INCLUDED)."
                     (my-kitsu--date-only
                      (my-kitsu--get attrs 'updatedAt ""))))))
 
-(defun org-dblock-write:kitsu-library (params)
+(defun my-kitsu--write-library (params)
   "Render one dashboard section.
 PARAMS: :kind manga|anime, :status one of current/planned/
 completed/on_hold/dropped."
@@ -413,7 +482,7 @@ completed/on_hold/dropped."
           (insert (format "  categories: %s\n"
                           (mapconcat #'identity (seq-take names 4) ", "))))))))
 
-(defun org-dblock-write:kitsu-search (params)
+(defun my-kitsu--write-search (params)
   "Render search results for the spec on the #+BEGIN line.
 PARAMS: :q, :kind manga|anime, :sort (server side, e.g.
 -userCount or -averageRating), :categories slug1,slug2,
@@ -470,7 +539,7 @@ or encode spaces as + (:q one+piece)."
                             (format ", client-side rating >= %s" minr)
                           "")))))))
 
-(defun org-dblock-write:kitsu-trending (params)
+(defun my-kitsu--write-trending (params)
   "Render a trending chart.  PARAMS: :kind manga|anime,
 :period weekly|all, :limit N (for :all; default
 `my-desktop-kitsu-trending-size')."
@@ -731,10 +800,15 @@ account (unverified or restricted account?)"
   (message "Kitsu: refreshing dashboard...")
   (let ((buf (my-kitsu--open-file my-desktop-kitsu-org-file
                                   (my-kitsu--dashboard-skeleton))))
-    (with-current-buffer buf
-      (org-with-point-at 1 (org-update-all-dblocks)))
+    (setq my-kitsu--block-errors 0)
+    (let ((my-kitsu--login-error 'collect))
+      (with-current-buffer buf
+        (org-with-point-at 1 (org-update-all-dblocks))))
     (my-kitsu--setup-local-keys buf)
-    (message "Kitsu: dashboard ready")
+    (if (> my-kitsu--block-errors 0)
+        (message "Kitsu: %d block(s) failed, the reason is in the block"
+                 my-kitsu--block-errors)
+      (message "Kitsu: dashboard ready"))
     buf))
 
 (defun my-kitsu-search ()

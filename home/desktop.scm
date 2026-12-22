@@ -8,6 +8,7 @@
 (define-module (home desktop)
   #:use-module (gnu home services)
   #:use-module (guix gexp)
+  #:use-module (gnu packages)
   #:use-module (gnu packages messaging)
   #:use-module (gnu packages password-utils)
   #:use-module (gnu packages librewolf)
@@ -59,6 +60,52 @@
                    "exec " %nextcloud-exec " --overrideserverurl " %nextcloud-url
                    " --overridelocaldir \"$dir\"\n"))
 
+;;; GIMP plug-ins: package objects, installed next to GIMP in the same
+;;; profile.  None yet.
+(define %gimp-plugins
+  '())
+
+;;; Text files open in a GUI frame of the minimal Emacs daemon (socket
+;;; "server", home/services.scm).  The MIME types are data in
+;;; home/editor-mime-types.sexp (a list of strings, read with `read').
+(define %editor-mime-types
+  (let ((file (string-append (dirname (search-path %load-path "home/desktop.scm"))
+                             "/editor-mime-types.sexp")))
+    (call-with-input-file file
+      (lambda (port)
+        (let loop ((acc '()))
+          (let ((type (read port)))
+            (cond ((eof-object? type) (reverse acc))
+                  ((string? type) (loop (cons type acc)))
+                  (else (error "editor-mime-types.sexp: not a string:" type)))))))))
+
+(define %editor-desktop-file "sem-emacs-editor.desktop")
+
+(define %editor-launcher
+  ;; emacsclient of emacs-pgtk takes the display from WAYLAND_DISPLAY,
+  ;; so the frame opens on the session even though the daemon was
+  ;; started by systemd.  -n: return at once, the frame stays.
+  (computed-file "sem-emacs-editor"
+                 #~(begin
+                     (call-with-output-file #$output
+                       (lambda (p)
+                         (display "#!/bin/sh\n" p)
+                         (display "exec \"$HOME/.guix-home/profile/bin/emacsclient-minimal\" -c -n \"$@\"\n" p)))
+                     (chmod #$output #o555))))
+
+(define %editor-desktop-entry
+  (mixed-text-file %editor-desktop-file
+                   "[Desktop Entry]\n"
+                   "Type=Application\n"
+                   "Name=Emacs (editor)\n"
+                   "GenericName=Text Editor\n"
+                   "Comment=Open in a frame of the minimal Emacs daemon\n"
+                   "Exec=" %editor-launcher " %F\n"
+                   "Icon=emacs\n"
+                   "Terminal=false\n"
+                   "Categories=Utility;TextEditor;\n"
+                   "MimeType=" (string-join %editor-mime-types ";") ";\n"))
+
 (define %desktop-services
   (list
    (simple-service 'desktop-packages home-profile-service-type
@@ -69,6 +116,15 @@
                          nyxt
                          nextcloud-client/latest flameshot/latest
                          krita/6 digikam/breeze dino))
+   ;; Formerly Flatpaks: graphics, office, astronomy.  From Guix so that
+   ;; devices and paths need no portal permissions, and GIMP plug-ins can
+   ;; be added here as packages.
+   (simple-service 'desktop-packages-ex-flatpak home-profile-service-type
+                   (append
+                    (specifications->packages
+                     '("gimp" "inkscape" "rawtherapee" "libreoffice"
+                       "stellarium"))
+                    %gimp-plugins))
 
    ;; --- KeePassXC
    ;; Roaming settings (~/.config) and local state (~/.local/state); key
@@ -162,6 +218,19 @@
    ;; profile marked Default=1 in profiles.ini is used.
    (simple-service 'librewolf-legacy-profiles home-environment-variables-service-type
                    '(("MOZ_LEGACY_PROFILES" . "1")))
+
+   ;; --- Text files -> Emacs (editor).  mimeapps.list is merged, not
+   ;; linked: GNOME writes its own choices ("Open With") into it.
+   (simple-service 'emacs-editor-entry home-files-service-type
+                   `((,(string-append ".local/share/applications/"
+                                      %editor-desktop-file)
+                      ,%editor-desktop-entry)))
+   (simple-service 'emacs-editor-mime home-merge-service-type
+                   `((ini ".config/mimeapps.list"
+                          (("Default Applications"
+                            ,@(map (lambda (type)
+                                     (cons type %editor-desktop-file))
+                                   %editor-mime-types))))))
 
    ;; --- Nyxt: configuration from dotfiles/nyxt/ (dotfiles/nyxt/README.md)
    (simple-service 'nyxt-config home-xdg-configuration-files-service-type

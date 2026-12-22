@@ -1455,8 +1455,9 @@ nil keeps the tool default."
 (defcustom my-desktop-kitsu-secret-path nil
   "KeePassXC entry with the kitsu.app login, e.g. \"/Personal/KITSU_APP\".
 The user name (UserName) and password come from the Secret Service
-through `secret-tool'; the KeePassXC database must be unlocked and its
-Secret Service integration enabled for the entry's group."
+through `secret-tool'; the KeePassXC database must be unlocked.  The
+path is relative to the group exposed over the Secret Service
+(Root/Secret-Service-Integration, see secrets/README.md)."
   :type '(choice (const :tag "Not set" nil) string)
   :group 'my-desktop)
 

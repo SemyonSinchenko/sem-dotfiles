@@ -33,6 +33,8 @@ REGISTRY = """
 (secret nokey :kind ssh-auth :vault "Dev/nokey" :consumers (git:github) :status live)
 (secret later :kind ssh-auth :vault unknown :consumers () :status eval)
 (secret paren :kind file :vault "OSS/paren" :note "a ( in a string" :consumers () :status live)
+(secret OUTSIDE :kind env :vault "AI/OUTSIDE" :consumers (x) :status live)
+(secret login :kind file :vault "Personal/login" :consumers (x) :status live)
 """
 
 
@@ -58,9 +60,16 @@ class KdbxCheck(unittest.TestCase):
             for name in path:
                 g = next((s for s in g.subgroups if s.name == name), None) or kp.add_group(g, name)
             return g
-        kp.add_entry(group(["AI"]), "good", "", "good-value")
-        kp.add_entry(group(["AI"]), "changed", "", "new-value")
-        kp.add_entry(group(["Infra", "Svc"]), "NOHASH", "", "abc")
+        ss = kc.SECRET_SERVICE_GROUP
+        kp.add_entry(group([ss, "AI"]), "good", "", "good-value")
+        kp.add_entry(group([ss, "AI"]), "changed", "", "new-value")
+        kp.add_entry(group([ss, "Infra", "Svc"]), "NOHASH", "", "abc")
+        # an env entry outside the exposed group: invisible to programs
+        kp.add_entry(group(["AI"]), "OUTSIDE", "", "out-value")
+        # a non-env entry may live in the exposed group too
+        kp.add_entry(group([ss, "Personal"]), "login", "me", "pw-value")
+        # an application's own token at the top of the exposed group
+        kp.add_entry(group([ss]), "Chrome Safe Storage", "", "app-token")
         e = kp.add_entry(group(["Dev"]), "key", "", "")
         e.add_attachment(kp.add_binary(b"not a real key"), "id_ed25519")
         kp.add_entry(group(["Dev"]), "nokey", "", "")
@@ -104,11 +113,14 @@ class KdbxCheck(unittest.TestCase):
         self.assertIn("no attachments", line("ERROR   Dev/nokey")[0])
         self.assertTrue(line("OK      OSS/paren"))
         self.assertTrue(line("INFO    later: no :vault"))
-        self.assertIn("3 problem(s)", out)
+        self.assertIn("outside Secret-Service-Integration", line("ERROR   AI/OUTSIDE")[0])
+        self.assertTrue(line("OK      Personal/login"))
+        self.assertIn("4 problem(s)", out)
 
     def test_values_never_printed(self):
         _, out = self.run_check()
-        for value in ("good-value", "new-value", "abc", "not a real key", "token here"):
+        for value in ("good-value", "new-value", "abc", "not a real key", "token here",
+                      "out-value", "pw-value", "app-token"):
             self.assertNotIn(value, out)
 
     def test_reader_rejects_code(self):
