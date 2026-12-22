@@ -28,7 +28,9 @@
 ;; hold registry names and variable names, never values or vault paths:
 ;; the registry stays the one source of truth.
 ;;
-;; RET starts the agent through `sem-agent-run' (sysconfig's
+;; C-c C-c starts the agent (not RET: in a terminal buffer such as
+;; ghostel, <return> belongs to the terminal and never reaches the menu
+;; as RET).  It goes through `sem-agent-run' (sysconfig's
 ;; agents/sem-agent-run, installed by its home configuration).  Emacs
 ;; passes it names and KeePassXC paths only; the launcher reads the
 ;; values over the Secret Service (KeePassXC lists the entries and asks
@@ -768,7 +770,7 @@ Return the agent-shell buffer."
     ("P" my-agent-launch-save-preset)]
    ["Launch"
     ("d" my-agent-launch-show-plan)
-    ("RET" my-agent-launch-start)]]
+    ("C-c C-c" my-agent-launch-start)]]
   (interactive)
   (setq my-agent-launch--state
         (or (copy-tree my-agent-launch--initial)

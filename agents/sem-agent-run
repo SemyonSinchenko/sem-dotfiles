@@ -46,6 +46,7 @@ from __future__ import annotations
 import argparse
 import ctypes
 import os
+import pwd
 import re
 import shlex
 import shutil
@@ -79,6 +80,10 @@ GUIX_PROFILES_VAR = "SEM_AGENT_GUIX_PROFILES"
 GUIX_STORE = "/gnu/store"
 GUIX_SOCKET = "/var/guix/daemon-socket/socket"
 GUIX_CACHE = Path(".cache/guix")
+# `guix time-machine' keeps GC roots of cached inferiors in
+# <state>/profiles/per-user/$USER/inferiors; the daemon creates that
+# directory, the container's root file system is read-only.
+GUIX_USER_PROFILES = "/var/guix/profiles/per-user"
 
 # Variables of the caller that the agent may inherit.
 KEEP_ENV = {
@@ -308,8 +313,9 @@ def guix_command(launch: Launch, env: dict[str, str], home: Path,
     for k, v in GUIX_TOOL_ENV.get(launch.tool, {}).items():
         extra[k] = v.format(profile=profile)
     # The current directory (the project) is shared by guix shell itself.
+    # Scripts start with `#!/usr/bin/env'; the container has only /bin/sh.
     argv = [exe, "shell", "--container", "--network",
-            f"--profile={profile}"]
+            f"--profile={profile}", "--symlink=/usr/bin/env=bin/env"]
     if var:
         extra[var] = str(state)
         argv.append(f"--share={state}")
@@ -335,6 +341,20 @@ def guix_command(launch: Launch, env: dict[str, str], home: Path,
         cache.mkdir(parents=True, exist_ok=True)
         argv += [f"--expose={GUIX_STORE}", f"--expose={GUIX_SOCKET}",
                  f"--share={cache}"]
+        # The host's unprivileged guix-daemon crashes in its offload hook
+        # (getpw of its own uid fails under Guix's libc), so every client
+        # passes --no-offload, as profile.d/zz-guix.sh does on the host.
+        opts = env.get("GUIX_BUILD_OPTIONS", "").split()
+        if "--no-offload" not in opts:
+            opts.append("--no-offload")
+        extra["GUIX_BUILD_OPTIONS"] = " ".join(opts)
+        user = env.get("USER") or pwd.getpwuid(os.getuid()).pw_name
+        profiles = Path(GUIX_USER_PROFILES) / user
+        if profiles.is_dir():
+            argv.append(f"--share={profiles}")
+        else:
+            print(f"{PROG}: warning: {profiles} is missing; "
+                  "guix time-machine will fail inside", file=sys.stderr)
         inner = ["env", f"PATH={client.parent}:{profile}/bin", *inner]
     names = sorted(set(extra) | {v for v, _ in launch.secrets} |
                    {"LANG", "TERM"})

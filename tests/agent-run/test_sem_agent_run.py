@@ -193,7 +193,8 @@ class DryRun(unittest.TestCase):
         cmd = out.splitlines()[1].split(" ")
         self.assertEqual(cmd[:5], ["T/bin/guix", "shell", "--container",
                                    "--network", "--profile=/gnu/store/p"])
-        for arg in ["--share=T/home/.local/state/agents/claude@work",
+        for arg in ["--symlink=/usr/bin/env=bin/env",
+                    "--share=T/home/.local/state/agents/claude@work",
                     "--expose=T/.git", "--share=/data", "--expose=/ref",
                     "'--share=$XDG_RUNTIME_DIR/sem-agent-XXXX'",
                     "'--expose=$XDG_RUNTIME_DIR/sem-agent-XXXX/known_hosts"
@@ -226,6 +227,7 @@ class DryRun(unittest.TestCase):
                                  "guix", "--with-guix", "--root", "/"])
         launch.guix_profiles = {"claude": "/gnu/store/p"}
         real_resolve = Path.resolve
+        real_profiles = sar.GUIX_USER_PROFILES
         try:
             Path.resolve = lambda self, *a, **k: (
                 Path("/gnu/store/g-guix/bin/guix") if self.name == "guix"
@@ -233,10 +235,17 @@ class DryRun(unittest.TestCase):
             with tempfile.TemporaryDirectory() as t:
                 home = fake_home(Path(t))
                 bindir = fake_bin(Path(t), "guix", "exit 0\n")
-                argv, _ = sar.command(launch, {"PATH": str(bindir)}, home, None)
+                sar.GUIX_USER_PROFILES = f"{t}/per-user"
+                (Path(t) / "per-user/u").mkdir(parents=True)
+                argv, extra = sar.command(launch, {"PATH": str(bindir),
+                                                   "USER": "u"}, home, None)
+                self.assertEqual(extra["GUIX_BUILD_OPTIONS"], "--no-offload")
+                self.assertIn("--preserve=^GUIX_BUILD_OPTIONS$", argv)
                 self.assertTrue((home / ".cache/guix").is_dir())
+                self.assertIn(f"--share={t}/per-user/u", argv)
         finally:
             Path.resolve = real_resolve
+            sar.GUIX_USER_PROFILES = real_profiles
         self.assertIn("--expose=/gnu/store", argv)
         self.assertIn("--expose=/var/guix/daemon-socket/socket", argv)
         self.assertEqual(argv[argv.index("--") + 1:],

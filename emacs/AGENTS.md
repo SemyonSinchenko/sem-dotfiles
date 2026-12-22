@@ -223,7 +223,7 @@ Always include `lexical-binding: t` at the top of every file.
     `C-c a` - AI prefix (a chat; d ACP agents menu, DSH, Claude or Codex
     [r launch menu (desktop-agent-launch.el: account, isolation (g:
     the host's guix inside a guix isolation),
-    registry secrets, SSH keys, mounts, .dir-locals.el presets; RET
+    registry secrets, SSH keys, mounts, .dir-locals.el presets; C-c C-c
     starts it through sysconfig's sem-agent-run, d shows the command
     and its --dry-run), p run/focus (asks the harness,
     always a new session), o resume
