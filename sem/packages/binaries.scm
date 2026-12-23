@@ -34,6 +34,7 @@
   #:use-module (gnu packages sdl)
   #:use-module (gnu packages python)
   #:use-module (guix gexp)
+  #:use-module ((guix utils) #:select (substitute-keyword-arguments))
   #:use-module (sem build binary))
 
 ;;; ------------------------------------------------------------- static
@@ -123,6 +124,57 @@
     (synopsis "GitHub CLI (static Go build from GitHub Releases)")
     (description "Prebuilt static gh binary from the upstream release.")
     (license license:expat)))
+
+;; GitHub's MCP server.  Runs only on the host, behind github-ro-mcp
+;; (agents/github-ro-mcp): agents never see the token it holds.  The hash
+;; was checked against the release's github-mcp-server_<v>_checksums.txt;
+;; the release also has a SLSA provenance attestation (goreleaser.yml),
+;; checkable with `gh attestation verify --repo github/github-mcp-server'.
+(define-public github-mcp-server-bin
+  (package
+    (name "github-mcp-server-bin")
+    (version "2.4.2")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "github/github-mcp-server" version
+                                "github-mcp-server_Linux_x86_64.tar.gz"
+                                #:tag "v~a"))
+       (file-name (string-append "github-mcp-server-" version ".tar.gz"))
+       (sha256
+        (base32 "176scwfdyzrdf012q0131pgbn2qwihnp55n58nmpa4bi9d189827"))))
+    (build-system copy-build-system)
+    (arguments (static-binary-arguments '(("github-mcp-server" "bin/"))))
+    (properties '((upstream-name . "github-mcp-server")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/github/github-mcp-server")
+    (synopsis "GitHub MCP server (static Go build from GitHub Releases)")
+    (description "Prebuilt static github-mcp-server binary from the upstream
+release.")
+    (license license:expat)))
+
+;; Babashka: the scripting language of bin/ (Clojure, so the scripts stay
+;; a Lisp).  The hash was checked against the release's .sha256 file.
+(define-public babashka-bin
+  (package
+    (name "babashka-bin")
+    (version "1.13.232")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "babashka/babashka" version
+                                "babashka-~a-linux-amd64-static.tar.gz"
+                                #:tag "v~a"))
+       (sha256
+        (base32 "0wg5f4v6rnq2ys9rrfgrr62l14nm35y08kqmj5d6giindvjckyip"))))
+    (build-system copy-build-system)
+    (arguments (static-binary-arguments '(("bb" "bin/"))))
+    (properties '((upstream-name . "babashka")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://babashka.org")
+    (synopsis "Babashka, native Clojure scripting (static build from GitHub Releases)")
+    (description "Prebuilt static bb binary from the upstream release.")
+    (license license:epl1.0)))
 
 (define-public hugo-bin
   (package
@@ -451,7 +503,7 @@ release, relinked to the store glibc loader.")
 (define-public databricks-cli-bin
   (package
     (name "databricks-cli-bin")
-    (version "1.31.0")
+    (version "1.33.0")
     (source
      (origin
        (method url-fetch)
@@ -459,7 +511,7 @@ release, relinked to the store glibc loader.")
                                 "databricks_cli_~a_linux_amd64.tar.gz"
                                 #:tag "v~a"))
        (sha256
-        (base32 "12y1vcc83qlp6rr3xf8z7r0fs3mfnwvp54i7fxpmpmghis0mjmlr"))))
+        (base32 "14r9pq9jjzxmn50xl07pn9xldzc005l9bpn57h1pivjnk41lhfvc"))))
     (build-system copy-build-system)
     (arguments (static-binary-arguments '(("databricks" "bin/"))))
     (properties '((upstream-name . "databricks_cli")))
@@ -469,6 +521,59 @@ release, relinked to the store glibc loader.")
     (description "Prebuilt static Databricks CLI binary, needed by dbx-el.")
     (license (license:non-copyleft
               "https://github.com/databricks/cli/blob/main/LICENSE"))))
+
+;; sbt for Scala builds in the shell.  The release carries the launcher
+;; script, sbt-launch.jar and sbtn, the static native client (GraalVM
+;; native-image) that the script prefers.  sbt itself (the version a
+;; project names in project/build.properties) is fetched by the launcher
+;; at run time, as with any sbt install.  Java comes from the environment
+;; (JAVA_HOME or PATH: use-java / sdk use java); sbt 2 needs Java 17+.
+;; The hash matches the release asset digest on GitHub.
+(define-public sbt-bin
+  (package
+    (name "sbt-bin")
+    (version "2.1.4")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "sbt/sbt" version "sbt-~a.tgz" #:tag "v~a"))
+       (sha256
+        (base32 "01alv3ic132cw5lggd7i2wyhbfl2n63j4kz0xnqmxl172v5pyxhv"))))
+    (build-system copy-build-system)
+    (arguments
+     (substitute-keyword-arguments
+         (static-binary-arguments
+          '(("bin/sbt" "share/sbt/bin/")
+            ("bin/sbt-launch.jar" "share/sbt/bin/")
+            ("bin/sbtn-x86_64-pc-linux" "share/sbt/bin/")
+            ("conf" "share/sbt/conf")
+            ("LICENSE" "share/doc/sbt/")
+            ("NOTICE" "share/doc/sbt/")))
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'install 'link-commands
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                (let* ((out (assoc-ref outputs "out"))
+                       (home (string-append out "/share/sbt"))
+                       (bin (string-append out "/bin")))
+                  (mkdir-p bin)
+                  ;; A script, not a symlink: the launcher finds
+                  ;; sbt-launch.jar and sbtn next to its own path.
+                  (call-with-output-file (string-append bin "/sbt")
+                    (lambda (port)
+                      (format port "#!~a~%exec ~a/bin/sbt \"$@\"~%"
+                              (search-input-file inputs "bin/bash") home)))
+                  (chmod (string-append bin "/sbt") #o555)
+                  (symlink (string-append home "/bin/sbtn-x86_64-pc-linux")
+                           (string-append bin "/sbtn")))))))))
+    (inputs (list bash-minimal))
+    (properties '((upstream-name . "sbt")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://www.scala-sbt.org")
+    (synopsis "sbt build tool launcher with the static sbtn client")
+    (description "The sbt launcher script, sbt-launch.jar and sbtn, the
+native thin client, from the upstream release.")
+    (license license:asl2.0)))
 
 (define-public lbug-cli-bin
   (package

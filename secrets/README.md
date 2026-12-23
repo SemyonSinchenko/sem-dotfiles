@@ -56,14 +56,15 @@ The registry is **pure data**. Guix (`sem/secrets/registry.scm`) and Emacs
 | `:consumers` | list of symbols | who receives the secret (see "Consumers") |
 | `:alias-of` | symbol | for `alias`: name of the secret whose value is provided |
 | `:registered-at` | list | where it is registered: `(github-account-key "t" id)`, `(github-deploy-key "o/r" id)`, `(authorized-keys "host")`, `(provider "url")`, `(server-env "srv" "VAR")` |
-| `:rotate-every` | number | days between rotations (absent — no task in rotation.org) |
+| `:rotate-every` | positive integer | days between rotations (absent — no rotation by age) |
 | `:rotated` | string `"YYYY-MM-DD"` or `unknown` | last rotation (`unknown` → rotate now) |
+| `:expires` | string `"YYYY-MM-DD"` | the day the provider invalidates the value (a token with a lifetime, a key's expiry); see "Rotation" |
 | `:public`, `:public-fingerprint` | strings | path to the `.pub` in the repository and its SHA256 fingerprint |
 | `:fingerprint` | string | fingerprint recorded during the inventory (for old keys) |
 | `:git-dirs` | list of strings | directories for `includeIf "gitdir:…"` (ssh-auth) |
 | `:signing-key` | symbol | ssh-sign secret for the same directories |
 | `:state-dir` | string | state directory (`oauth-state`, agent accounts) |
-| `:file`, `:copies`, `:expires`, `:note`, `:question` | — | informational; generators ignore them |
+| `:file`, `:copies`, `:note`, `:question` | — | informational; generators ignore them |
 
 Unknown keys are read and ignored, so the schema can grow without code changes.
 
@@ -99,8 +100,61 @@ Unknown keys are read and ignored, so the schema can grow without code changes.
 Removing a form from the registry removes the key from all consumers after
 `guix home reconfigure`.
 
+`validate-registry` (`sem/secrets/registry.scm`, run by `home/secrets.scm`)
+rejects a bad `:kind`, `:status`, `:vault`, `:rotate-every`, `:rotated` or
+`:expires`, so `guix home build` fails before a broken form reaches a host.
+
+## Adding a secret
+
+`C-c x a` in the Emacs Desktop (`M-x sem-secrets-register`) asks for the name,
+the kind, the group (completion from the registry's `:vault` paths), the
+consumers, the rotation period and the provider's expiry date, then the value
+(`read-passwd`). The value goes into the KeePassXC that has the database
+open, over the Secret Service: Emacs never asks for the database password and
+the value never touches the disk. Only after that is the form appended to
+`registry.sexp` and `rotation.org` regenerated.
+
+* `env` entries, and `file` entries that programs read, are created inside
+  `Root/Secret-Service-Integration`: KeePassXC creates the missing groups from
+  the `Path` attribute. KeePassXC (2.7–2.8) then refuses to set the value in
+  the same call (`Path` is a read-only attribute), so `sem-secrets` finds the
+  new entry by `Path` and sets the value with `Item.SetSecret`.
+* Other `file` entries (outside the group) and SSH keys go through
+  `keepassxc-cli`, which asks for the database password and needs the groups
+  to exist. `sem-secrets-store-backend` set to `keepassxc-cli` sends the
+  `env` entries that way too (paths are prefixed with the group).
+
+## Updating a value
+
+`C-c x u` (`M-x sem-secrets-update`) picks an `env` or `file` secret of the
+registry (annotated with kind, status, `:rotated`, `:expires` and vault
+path), asks for the new value's expiry date and the value, and sets the
+KeePassXC entry over the Secret Service (`Item.SetSecret` on the entry found
+by `Path`; a missing entry is created as in `C-c x a`). Then `:rotated`
+becomes today, `:expires` is replaced when a date was given, and a stub
+(`:status eval`, a form written before the value exists) becomes `live`.
+For an `env` secret the line in `value-hashes.tsv` is rewritten (`C-c x a`
+adds one): length in characters and the first 12 hex digits of the sha256
+of the UTF-8 value, computed the same way as `bin/sem-kdbx-check` (both are
+tested against `tests/value-hashes/vectors.tsv`).
+
+`C-c x d` (`M-x sem-secrets-dashboard`) lists the secrets by due date
+(rotation or expiry minus the lead days): red when due or expired, yellow
+within the lead days. `RET` where, `u` update, `m` mark rotated, `f` visit
+the form, `g` refresh.
+
+The other commands live under the same prefix: `C-c x r` rotate, `w` where is
+it used, `m` mark rotated, `o` open `rotation.org`, `g` regenerate it, `f`
+visit the registry.
+
 ## Rotation
 
+A `live` secret gets a task in `rotation.org`, scheduled at the earlier of
+`:rotated` + `:rotate-every` days and `:expires` minus
+`sem-secrets-expiry-lead-days` (14); a secret with `:expires` also gets a
+`DEADLINE` on the expiry day. A secret with neither key gets no task.
+
 `M-x sem-secrets-rotate`, `sem-secrets-register`, `sem-secrets-where`. DONE in
-`rotation.org` with `sem-secrets-org-mode` enabled updates `:rotated`.
-Tests: `tests/sem-secrets/run.sh`.
+`rotation.org` with `sem-secrets-org-mode` enabled (`C-c x o` turns it on)
+updates `:rotated`; for a secret with `:expires` it also asks for the new
+value's expiry date. Tests: `tests/sem-secrets/run.sh`.

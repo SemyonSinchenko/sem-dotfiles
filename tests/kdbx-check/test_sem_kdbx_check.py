@@ -129,5 +129,20 @@ class KdbxCheck(unittest.TestCase):
                 kc.read_registry_text(text)
 
 
+class Fingerprint(unittest.TestCase):
+    """Same vectors as the Emacs side (sem-secrets.el, tests/sem-secrets)."""
+
+    def test_vectors(self):
+        import json
+        path = REPO / "tests" / "value-hashes" / "vectors.tsv"
+        rows = [line.split("\t") for line in
+                path.read_text(encoding="utf-8").splitlines()
+                if line and not line.startswith("#")][1:]
+        self.assertTrue(rows)
+        for value, length, prefix in rows:
+            value = json.loads('"' + value + '"')
+            self.assertEqual(kc.fingerprint(value), (int(length), prefix), value)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,13 +5,30 @@
 
 (define-module (sem packages apps)
   #:use-module (guix packages)
+  #:use-module ((srfi srfi-1) #:select (append-map delete-duplicates))
+  #:use-module ((gnu packages machine-learning) #:select (ggml llama-cpp))
   #:use-module (guix build-system trivial)
   #:use-module (guix gexp)
+  #:use-module (guix git-download)
+  #:use-module (guix download)
+  #:use-module (guix utils)
+  #:use-module (guix build-system pyproject)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (gnu packages base)
   #:use-module (gnu packages gcc)
   #:use-module (gnu packages node)
   #:use-module (gnu packages compression)
+  #:use-module ((gnu packages check) #:select (python-pytest))
+  #:use-module ((gnu packages python-build) #:select (python-hatchling))
+  #:use-module ((gnu packages python-web) #:select (python-requests))
+  #:use-module ((gnu packages python-xyz)
+                #:select (python-diskcache python-jinja2 python-numpy))
+  #:use-module ((gnu packages python-build)
+                #:select (python-typing-extensions))
+  #:use-module ((gnu packages python-science)
+                #:select (python-scikit-build-core))
+  #:use-module ((gnu packages cmake) #:select (cmake-minimal))
+  #:use-module ((gnu packages build-tools) #:select (ninja))
   #:use-module ((gnu packages java) #:select (openjdk17))
   #:use-module (sem build lockfile)
   #:use-module (sem packages toolchains))
@@ -141,6 +158,62 @@ tarball is verified against the integrity value in the lockfile.")
 openspec/ directory of the project and drives AI coding assistants through
 them.  The npm tree is laid out from package-lock.json, and every tarball is
 verified against the integrity value in the lockfile.")
+    (license license:expat)))
+
+(define-public eask
+  ;; Emacs package development CLI (Eask files: build, lint, test).  The
+  ;; Node part only dispatches: each command runs the `emacs' found on
+  ;; PATH with the package's own lisp/ scripts.
+  (package
+    (name "eask")
+    (version "0.12.9")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (npm-app-builder
+            (npm-lock-sources (string-append %lock-root
+                                             "/eask/package-lock.json"))
+            "@emacs-eask/cli"
+            '(("eask" . "eask.js")))))
+    (inputs (list node-lts))
+    (home-page "https://emacs-eask.github.io")
+    (synopsis "CLI for building, linting and testing Emacs packages")
+    (description "Eask manages Emacs Lisp package development from an Eask
+file: dependencies, byte-compilation, linters and test runners.  The npm
+tree is laid out from package-lock.json, and every tarball is verified
+against the integrity value in the lockfile.")
+    (license license:gpl3+)))
+
+(define-public basedpyright
+  ;; Python type checker and language server for Emacs (eglot).  The npm
+  ;; package runs on node from Guix; the PyPI wheel would bundle its own
+  ;; node binary.  The lockfile also lists fsevents (macOS only), which
+  ;; npm-lock-sources drops.
+  (package
+    (name "basedpyright")
+    (version "1.40.2")
+    (source #f)
+    (build-system trivial-build-system)
+    (arguments
+     (list #:builder
+           (npm-app-builder
+            (npm-lock-sources (string-append %lock-root
+                                             "/basedpyright/package-lock.json"))
+            "basedpyright"
+            ;; pyright and pyright-langserver: the names other tools
+            ;; look for (as the PyPI basedpyright package installs them).
+            '(("basedpyright" . "index.js")
+              ("basedpyright-langserver" . "langserver.index.js")
+              ("pyright" . "index.js")
+              ("pyright-langserver" . "langserver.index.js")))))
+    (inputs (list node-lts))
+    (home-page "https://docs.basedpyright.com")
+    (synopsis "Python type checker and language server (fork of pyright)")
+    (description "basedpyright is a fork of pyright with extra checks and
+Pylance features for language servers other than VS Code.  The npm tree is
+laid out from package-lock.json, and every tarball is verified against the
+integrity value in the lockfile.")
     (license license:expat)))
 
 ;;; ----------------------------------------------------------------- jvm
@@ -279,3 +352,164 @@ wheels come exactly from pylock.toml."
 
 (define-public markitdown (commands-only "markitdown" markitdown-venv '("markitdown")))
 (define-public trafilatura (commands-only "trafilatura" trafilatura-venv '("trafilatura")))
+
+;; Python bindings for llama.cpp, needed by the "bundled" backend of
+;; lexicon-cli.  Guix has no recipe for them.  They are built from the PyPI
+;; sdist with the llama.cpp it vendors (vendor/llama.cpp): the bindings are
+;; ctypes declarations of llama.h structs for that exact llama.cpp
+;; revision, and Guix's llama-cpp/ggml are a different, ABI-incompatible
+;; revision, so they cannot be loaded in its place.  CPU only.
+(define-public python-llama-cpp-python
+  (package
+    (name "python-llama-cpp-python")
+    (version "0.3.38")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (pypi-uri "llama_cpp_python" version))
+       (sha256
+        (base32 "0gz2449xq2dhrgcdzp394gyagswf4f3qd88xcndj6ajyddrwjw05"))))
+    (build-system pyproject-build-system)
+    (arguments
+     (list
+      ;; tests/test_llama.py downloads a model from Hugging Face.
+      #:test-flags #~(list "--ignore=tests/test_llama.py")
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-before 'build 'set-cmake-args
+            (lambda _
+              ;; scikit-build-core passes $CMAKE_ARGS to cmake.  Never
+              ;; -march=native, so the store item runs on any machine of
+              ;; the same baseline; on x86_64 the baseline is x86-64-v3
+              ;; (AVX2, FMA, F16C, BMI2), which ggml would drop to plain
+              ;; SSE otherwise because SOURCE_DATE_EPOCH turns its
+              ;; default instruction sets off.
+              (setenv "CMAKE_ARGS"
+                      (string-join
+                       (append
+                        (list "-DGGML_NATIVE=OFF"
+                              "-DLLAMA_BUILD_TESTS=OFF"
+                              "-DLLAMA_BUILD_EXAMPLES=OFF"
+                              "-DLLAMA_BUILD_TOOLS=OFF"
+                              "-DLLAMA_BUILD_SERVER=OFF")
+                        #$(if (target-x86-64?)
+                              #~(list "-DGGML_SSE42=ON" "-DGGML_AVX=ON"
+                                      "-DGGML_AVX2=ON" "-DGGML_BMI2=ON"
+                                      "-DGGML_FMA=ON" "-DGGML_F16C=ON")
+                              #~'()))))
+              (setenv "CMAKE_BUILD_PARALLEL_LEVEL"
+                      (number->string (parallel-job-count)))))
+          (add-after 'install 'remove-stray-cmake-install
+            (lambda* (#:key inputs outputs #:allow-other-keys)
+              ;; llama.cpp's own install rules also put a second copy of
+              ;; its libraries (lib64/) and headers (include/) at the top
+              ;; of site-packages.  The bindings load only llama_cpp/lib,
+              ;; whose RUNPATH is $ORIGIN.
+              (let ((site (site-packages inputs outputs)))
+                (for-each (lambda (dir)
+                            (delete-file-recursively
+                             (string-append site "/" dir)))
+                          '("lib64" "include"))))))))
+    (native-inputs
+     (list cmake-minimal ninja python-scikit-build-core python-pytest))
+    (propagated-inputs
+     (list python-diskcache python-jinja2 python-numpy
+           python-typing-extensions))
+    (home-page "https://github.com/abetlen/llama-cpp-python")
+    (synopsis "Python bindings for llama.cpp")
+    (description "llama-cpp-python provides ctypes bindings for the llama.cpp
+library and a high-level @code{Llama} class with an OpenAI-like completion and
+chat API.  This build is CPU only and ships its own copy of llama.cpp.")
+    (license license:expat)))
+
+(define %lexicon-runtime
+  ;; Python packages lexicon-cli imports at run time, with everything they
+  ;; propagate: the only entries of its wrapper's GUIX_PYTHONPATH.
+  (delete-duplicates
+   (append-map (lambda (pkg)
+                 (cons pkg (map cadr (package-transitive-propagated-inputs pkg))))
+               (list python-requests python-llama-cpp-python))
+   eq?))
+
+(define-public lexicon-cli
+  ;; CLI half of the Lexicon repository (the Elisp half is
+  ;; emacs-lexicon-org in (sem packages emacs), same commit).  An ordinary
+  ;; Guix recipe, no lockfile: requests and llama-cpp-python (the optional
+  ;; "bundled" backend) come from Guix and this channel.  The bundled
+  ;; backend needs a GGUF model in $LEXICON_MODELS_DIR: home/models.sexp
+  ;; lists the files of its 1.2b, 2b and 0.8b keys as pinned origins; the
+  ;; 2.6b key is downloaded by lexicon-cli itself (with its own sha256
+  ;; check) into the same directory.
+  (let ((commit "706e6472ceeaa1dfa6771c44ef9bed994669a7a3")
+        (revision "1"))
+    (package
+      (name "lexicon-cli")
+      (version (git-version "0.1.0" revision commit))
+      (source
+       (origin
+         (method git-fetch)
+         (uri (git-reference
+               (url "https://github.com/SemyonSinchenko/lexicon-emacs")
+               (commit commit)))
+         (file-name (git-file-name name version))
+         (sha256
+          (base32 "0xadcabjy7aq5zqhpawm4p3gi6sbpijlj0i1bz4gkdb80vagfi25"))))
+      (build-system pyproject-build-system)
+      (arguments
+       (list
+        #:phases
+        #~(modify-phases %standard-phases
+            ;; The wrap phase puts all of GUIX_PYTHONPATH into the bin
+            ;; wrapper, native inputs (pytest, hatchling) included.  Wrap
+            ;; with the runtime inputs only; restore the path for check.
+            (add-before 'wrap 'runtime-python-path
+              (lambda* (#:key inputs outputs #:allow-other-keys)
+                (let ((build-path (getenv "GUIX_PYTHONPATH"))
+                      (sp (string-append "/lib/python"
+                                         (python-version
+                                          (assoc-ref inputs "python"))
+                                         "/site-packages")))
+                  (setenv "SEM_BUILD_PYTHONPATH" build-path)
+                  (setenv "GUIX_PYTHONPATH"
+                          (string-join
+                           (filter file-exists?
+                                   (map (lambda (dir) (string-append dir sp))
+                                        (cons (assoc-ref outputs "out")
+                                              (list #$@%lexicon-runtime))))
+                           ":")))))
+            (add-after 'wrap 'build-python-path
+              (lambda _
+                (setenv "GUIX_PYTHONPATH" (getenv "SEM_BUILD_PYTHONPATH")))))))
+      (native-inputs (list python-hatchling python-pytest))
+      ;; Not propagated: the bin wrapper carries the Python path, so
+      ;; neither leaks into the profile.
+      (inputs (list python-requests python-llama-cpp-python))
+      (home-page "https://github.com/SemyonSinchenko/lexicon-emacs")
+      (synopsis "Local-first text transforms for Org mode (CLI)")
+      (description "lexicon-cli rewrites, summarizes and extracts text read
+from stdin with a local model; Emacs (lexicon-org) calls it on a region.")
+      (license license:expat))))
+
+;;; ------------------------------------------------------------ llama.cpp
+
+(define-public ggml-cpu-variants
+  ;; Guix's ggml is built without -march=native (right for a store item),
+  ;; and SOURCE_DATE_EPOCH also turns off ggml's default instruction sets,
+  ;; so its one CPU backend runs at the plain x86-64 baseline.  With
+  ;; GGML_CPU_ALL_VARIANTS (needs GGML_BACKEND_DL, which Guix already
+  ;; sets) ggml builds a CPU backend per x86-64 level and loads the best
+  ;; one the machine supports at run time.
+  (package/inherit ggml
+    (name "ggml-cpu-variants")
+    (arguments
+     (substitute-keyword-arguments (package-arguments ggml)
+       ((#:configure-flags flags)
+        #~(cons "-DGGML_CPU_ALL_VARIANTS=ON" #$flags))))))
+
+(define llama-cpp-on-ggml-cpu-variants
+  ((package-input-rewriting `((,ggml . ,ggml-cpu-variants))) llama-cpp))
+
+(define-public llama-cpp-cpu-variants
+  ;; llama.cpp of the pin (llama-cli, llama-server, ...) on ggml-cpu-variants.
+  (package/inherit llama-cpp-on-ggml-cpu-variants
+    (name "llama-cpp-cpu-variants")))

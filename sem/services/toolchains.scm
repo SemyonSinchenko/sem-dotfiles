@@ -103,6 +103,40 @@ __sem_use() {   # kind version
 use-java()   { __sem_use java \"$1\"; }
 use-python() { __sem_use python \"$1\"; }
 use-rust()   { __sem_use rust \"$1\"; }
+# sdkman compatibility for muscle memory: `sdk use java 11.0.21-tem' and
+# `sdk use java 25' both pick java-11 / java-25.  sdkman itself only
+# changes PATH, JAVA_HOME and a `current' symlink; there is no
+# update-alternatives, so use-java does the same job.
+sdk() {
+  local cmd=$1 kind=$2 ver=$3
+  case $cmd in
+    use|u)
+      ver=${ver%%-*}
+      case $kind in
+        java) ver=${ver%%.*} ;;
+        *)    ver=$(printf '%s' \"$ver\" | cut -d. -f1,2) ;;
+      esac
+      __sem_use \"$kind\" \"$ver\" ;;
+    current|c)
+      local k
+      for k in ${kind:-java python rust}; do
+        printf '%s: %s\\n' \"$k\" \"$(printf '%s' \"$PATH\" | tr ':' '\\n' |
+          grep -m1 \"^$__sem_toolchains/$k-\" |
+          sed \"s|^$__sem_toolchains/$k-||; s|/bin$||\")\"
+      done ;;
+    list|ls|l)
+      (cd \"$__sem_toolchains\" && ls -d ${kind:-*}-* 2>/dev/null |
+         grep -v '^python-all$') ;;
+    default|d)
+      echo 'sdk default: the defaults are declared in home/home.scm' \\
+           '(home-toolchains-configuration defaults); use `sdk use` here.' >&2
+      return 1 ;;
+    *)
+      echo 'sdk (Guix toolchains): sdk use KIND VERSION | sdk current [KIND]' \\
+           '| sdk list [KIND]' >&2
+      return 1 ;;
+  esac
+}
 ")
 
 (define (toolchains-bashrc config)
@@ -132,4 +166,4 @@ use-rust()   { __sem_use rust \"$1\"; }
                                       ("UV_PYTHON_PREFERENCE" . "only-system"))))))
    (default-value (home-toolchains-configuration))
    (description "JDK/Python/Rust versions as separate store profiles and
-the use-java/use-python/use-rust functions.")))
+the use-java/use-python/use-rust functions and an sdkman-like `sdk'.")))

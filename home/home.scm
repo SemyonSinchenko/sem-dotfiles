@@ -31,7 +31,9 @@
   #:use-module (home gnome)
   #:use-module (home openmw)
   #:use-module (home toolbox)
-  #:use-module (home secrets))
+  #:use-module (home secrets)
+  #:use-module (home mcp)
+  #:use-module (home models))
 
 (define %repo
   ;; canonicalize: with `-L .` search-path yields "./home/..." (seen in a VM: ~/.emacs.d -> ./emacs)
@@ -75,7 +77,7 @@
    (list (make-glibc-utf8-locales glibc #:locales '("en_US" "ru_RU")
                                   #:name "glibc-en-ru-utf8-locales"))
    ;; own channel (CHANNEL-*)
-   (list bash-preexec ripgrep-bin lazygit-bin gitleaks-bin gh-bin duckdb-bin uv-bin
+   (list bash-preexec babashka-bin ripgrep-bin lazygit-bin gitleaks-bin gh-bin duckdb-bin uv-bin
          hardwood-cli-bin aider sem-kdbx-check
          hugo-bin ruff-bin cargo-zigbuild-bin mdbook
          ;; Emacs runs these: ty (eglot, Python), markitdown and
@@ -85,7 +87,20 @@
          ;; orgnote-cli: OrgNote sync of the Emacs Desktop
          orgnote-cli
          ;; openspec: spec-driven changes (openspec/ in projects)
-         openspec)))
+         openspec
+         ;; claude (Claude Code CLI) in the shell; the same build that
+         ;; the guix isolation of agents runs (home/secrets.scm)
+         claude-agent-acp-bin
+         ;; databricks (Go CLI) for work in the shell; the Emacs profile
+         ;; carries the same package for dbx-el
+         databricks-cli-bin
+         ;; Emacs IDE: eask (Elisp packages), basedpyright (eglot,
+         ;; Python), lexicon-cli (lexicon-org)
+         eask basedpyright lexicon-cli
+         ;; sbt (with the sbtn native client); Java from use-java
+         sbt-bin
+         ;; llama-cli, llama-server, ... for the models of home/models.sexp
+         llama-cpp-cpu-variants)))
 
 (define (dconf-branch path)
   ;; "/org/gnome/desktop/interface/" → dconf/org-gnome-desktop-interface.ini.
@@ -113,6 +128,8 @@
    %gnome-services
    %toolbox-services
    %secret-services
+   %mcp-services
+   %model-services
    (list
     ;; Emacs config lives outside the store, as a working copy in the
     ;; repository (emacs/ via git subtree; the path can be overridden)

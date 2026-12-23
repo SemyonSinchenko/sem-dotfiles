@@ -1,0 +1,10 @@
+# Test vectors of the value fingerprint of secrets/value-hashes.tsv:
+# length in characters, first 12 hex digits of the sha256 of the UTF-8 bytes.
+# bin/sem-kdbx-check (Python) and sem-secrets.el (Emacs) are both tested
+# against this file.  The value column is JSON-escaped (\t, \u...).
+value	length	sha256_12
+fake-value	10	eb3d36d19065
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx	40	bd913ff68243
+\u043f\u0430\u0440\u043e\u043b\u044c-\u00fc-\u20ac	10	cfab711ea1a0
+tab\tinside	10	4381162a5560
+a	1	ca978112ca1b

@@ -37,6 +37,10 @@
 ;; favorite jobs, and * stars the job in job/run pages and job/run lists.
 ;; Social apps live under the C-c s prefix: b bluesky, h hackernews,
 ;; l lemmy, r reddit, t telegram.
+;; Secrets (sem-secrets.el, from the Guix profile) live under C-c x:
+;; a add a secret (value into KeePassXC over the Secret Service, form
+;; into secrets/registry.sexp), r rotate, w where is it used, m mark
+;; rotated, o open rotation.org, g regenerate it, f visit the registry.
 (defvar my-social-map (make-sparse-keymap)
   "Nested keymap of social apps, bound to C-c s.")
 
@@ -61,8 +65,7 @@ Only bound when the desktop-podman module is loaded.")
 (defvar my-lexicon-map (make-sparse-keymap)
   "Nested keymap of lexicon AI text transforms, bound to C-c l.
 Only bound when the lexicon module is loaded; the commands come
-from the local lexicon-org checkout (see
-`my-desktop-lexicon-dir').")
+from emacs-lexicon-org (Guix) or `my-desktop-lexicon-dir'.")
 
 (defvar my-kitsu-map (make-sparse-keymap)
   "Nested keymap of Kitsu tracker commands, bound to C-c K.
@@ -298,6 +301,10 @@ Only populated when the pomodoro module is loaded.")
   ;; dbx-el's autoloaded prefix keymap; the package loads on first use.
   (when (fboundp 'dbx-command-map)
     (define-key global-map (kbd "C-c d") 'dbx-command-map))
+  ;; sem-secrets' autoloaded prefix keymap; the package loads on first use.
+  (when (or (fboundp 'sem-secrets-command-map) (locate-library "sem-secrets"))
+    (autoload 'sem-secrets-command-map "sem-secrets" nil t 'keymap)
+    (define-key global-map (kbd "C-c x") 'sem-secrets-command-map))
   (when (fboundp 'org-agenda)
     (define-key global-map (kbd "C-c o") my-org-map)
     (when (fboundp 'pomm-start)

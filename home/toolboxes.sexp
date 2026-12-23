@@ -12,3 +12,4 @@
 (toolbox lbug-gar :image "registry.fedoraproject.org/fedora-toolbox" :tag "45")
 (toolbox graphar  :image "quay.io/toolbx/ubuntu-toolbox" :tag "24.04")
 (toolbox spark    :image "quay.io/toolbx/ubuntu-toolbox" :tag "24.04")
+(toolbox dev      :image "registry.fedoraproject.org/fedora-toolbox" :tag "45")

@@ -11,6 +11,7 @@
 ;;; removal only partially wipes ~/.var/app data and can't be rolled back.
 ;;; Overrides are files from the repository (flatpak/overrides/<app>) in
 ;;; ~/.local/share/flatpak/overrides/ (flatpak reads them at startup).
+;;; ~/.config/sem/flatpak-apps lists the declared ids (for bin/sem-audit).
 ;;;
 ;;; Without flatpak on the machine (sandbox) activation only prints the
 ;;; commands.
@@ -59,7 +60,15 @@
    (if (home-flatpak-global-override config)
        (list (list ".local/share/flatpak/overrides/global"
                    (home-flatpak-global-override config)))
-       '())))
+       '())
+   ;; The declared list, one id per line, for bin/sem-audit (it reports
+   ;; installed --user apps that are not declared).
+   (list (list ".config/sem/flatpak-apps"
+               (plain-file "flatpak-apps"
+                           (string-concatenate
+                            (map (lambda (app)
+                                   (string-append (flatpak-app-id app) "\n"))
+                                 (home-flatpak-apps config))))))))
 
 (define (flatpak-activation config)
   (let ((flatpak (home-flatpak-binary config))

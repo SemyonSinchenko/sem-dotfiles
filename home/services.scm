@@ -11,9 +11,12 @@
 (define-module (home services)
   #:use-module (sem services systemd)
   #:use-module (home secrets)
+  #:use-module (home ports)
   #:export (%user-services))
 
 (define %bin "%h/.guix-home/profile/bin")
+
+(define %searxng-port (number->string (host-port 'searxng)))
 
 ;; State of all Emacsen (history, databases, chats, eln-cache, custom.el);
 ;; the config in ~/.emacs.d is code only.  Same directory as in
@@ -87,17 +90,18 @@
    (quadlet
      (name "searxng")
      (sections
-      '(("Unit" ("Description" . "SearXNG metasearch engine (rootless podman)")
+      `(("Unit" ("Description" . "SearXNG metasearch engine (rootless podman)")
                 ("Wants" . "network-online.target")
                 ("After" . "network-online.target"))
         ("Container"
          ("Image" . "ghcr.io/searxng/searxng:latest")
          ("ContainerName" . "searxng")
-         ("PublishPort" . "127.0.0.1:7331:8080")
+         ("PublishPort" . ,(string-append "127.0.0.1:" %searxng-port ":8080"))
          ("Volume" . "%h/.local/state/searxng/config:/etc/searxng:z")
          ("Volume" . "%h/.local/state/searxng/data:/var/cache/searxng:z")
          ("EnvironmentFile" . "%h/.local/state/searxng/searxng.env")
-         ("Environment" . "SEARXNG_BASE_URL=http://127.0.0.1:7331/")
+         ("Environment" . ,(string-append "SEARXNG_BASE_URL=http://127.0.0.1:"
+                                           %searxng-port "/"))
          ("Environment" . "SEARXNG_LIMITER=false")
          ("AutoUpdate" . "registry"))
         ("Service"

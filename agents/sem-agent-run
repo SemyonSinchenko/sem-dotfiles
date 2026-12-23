@@ -3,7 +3,8 @@
 
     sem-agent-run --account TOOL@PROFILE --isolation podman|none|guix
                   [--root DIR] [--secret VAR=VAULT]... [--ssh VAULT]...
-                  [--mount DIR[:ro|:rw]]... [--dry-run] [-- AGENT-ARGS...]
+                  [--mount DIR[:ro|:rw]]... [--forward-port PORT]...
+                  [--dry-run] [-- AGENT-ARGS...]
 
 VAULT is a KeePassXC entry path relative to the Secret Service group
 (the `:vault' of secrets/registry.sexp).  The caller (the Emacs launch
@@ -21,6 +22,10 @@ the launch wants.
                       mounted read-only (podman): ~/.ssh itself is never
                       mounted, so SELinux never relabels it.
   --mount DIR[:MODE]  an extra host directory (podman, guix; ro by default).
+  --forward-port PORT a TCP port on the host loopback the agent must reach
+                      at 127.0.0.1:PORT (a host MCP server).  podman: the
+                      launcher's --forward-port (pasta -T); guix and none
+                      share the host's network, so nothing is needed.
 
 Isolation:
   podman  run-TOOL --acp of sem-dev-container, with --account PROFILE.
@@ -117,6 +122,7 @@ class Launch:
     secrets: list[tuple[str, str]] = field(default_factory=list)
     ssh: list[str] = field(default_factory=list)
     mounts: list[tuple[Path, str]] = field(default_factory=list)
+    forward_ports: list[int] = field(default_factory=list)
     agent_args: list[str] = field(default_factory=list)
     dry_run: bool = False
     with_guix: bool = False
@@ -150,6 +156,16 @@ def parse_mount(spec: str) -> tuple[Path, str]:
     return Path(path).expanduser(), mode
 
 
+def parse_port(spec: str) -> int:
+    try:
+        port = int(spec)
+    except ValueError:
+        port = 0
+    if not 0 < port < 65536:
+        raise argparse.ArgumentTypeError(f"not a TCP port: {spec!r}")
+    return port
+
+
 def parse_args(argv: list[str] | None) -> Launch:
     p = argparse.ArgumentParser(prog=PROG, description=__doc__.split("\n\n")[0])
     p.add_argument("--account", required=True, metavar="TOOL@PROFILE")
@@ -163,6 +179,8 @@ def parse_args(argv: list[str] | None) -> Launch:
                    metavar="VAULT")
     p.add_argument("--mount", action="append", default=[], type=parse_mount,
                    metavar="DIR[:ro|:rw]")
+    p.add_argument("--forward-port", action="append", default=[],
+                   type=parse_port, metavar="PORT")
     p.add_argument("--dry-run", action="store_true",
                    help="print the command and variable names; read nothing")
     p.add_argument("--with-guix", action="store_true",
@@ -193,6 +211,7 @@ def parse_args(argv: list[str] | None) -> Launch:
         p.error("--mount means nothing with --isolation none")
     return Launch(tool=tool, profile=profile, isolation=a.isolation, root=root,
                   secrets=a.secret, ssh=a.ssh, mounts=a.mount,
+                  forward_ports=list(dict.fromkeys(a.forward_port)),
                   agent_args=a.agent_args, dry_run=a.dry_run,
                   with_guix=a.with_guix)
 
@@ -261,6 +280,8 @@ def command(launch: Launch, env: dict[str, str], home: Path,
             argv += ["--env", var]
         for path, mode in launch.mounts:
             argv += ["--volume", f"{path}:{mode}"]
+        for port in launch.forward_ports:
+            argv += ["--forward-port", str(port)]
         if ssh_sock:
             argv += ["--ssh-agent", str(ssh_sock)]
         if known_hosts:

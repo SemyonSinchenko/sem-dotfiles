@@ -1,0 +1,388 @@
+#!/usr/bin/env bb
+;; sem-audit — what on this machine does not come from Guix or the OS image.
+;;
+;;   bb bin/sem-audit [--all] [--only SECTION]...   (make audit)
+;;   sudo bb bin/sem-audit --only sockets           (make audit-sockets: root's too)
+;;
+;; Sockets: TCP listeners only; each port must be in home/ports.sexp.
+;;
+;; Read-only: it runs ss, systemctl, rpm, rpm-ostree, flatpak, podman and
+;; crontab, reads /proc and lists directories; it changes nothing.  An item
+;; is fine when its file resolves into /gnu/store (Guix), belongs to an rpm
+;; (the Fedora image) or is one of os/files (what os/Containerfile adds).
+;; Everything else is printed as suspect, with where it comes from, so it
+;; can be moved into Guix or removed.  A missing tool skips its section.
+;;
+;; Suspect items listed in home/audit-allow.sexp are printed as fine, with
+;; the reason given there.
+;;
+;; Sections: sockets units bins ostree flatpak podman init.
+;; --all also prints the fine items.
+
+(ns sem-audit
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
+            [clojure.edn :as edn]
+            [clojure.string :as str]))
+
+(def repo
+  (str (or (System/getenv "SEM_SYSCONFIG")
+           (some-> *file* fs/absolutize fs/parent fs/parent))))
+
+(def home (System/getProperty "user.home"))
+
+(defn run
+  "Standard output of CMD, or nil when the program is missing or fails.
+  OK-EXITS: exit codes that still count as success."
+  ([cmd] (run cmd #{0}))
+  ([cmd ok-exits]
+   (try
+     (let [r (apply p/shell {:out :string :err :string :continue true} cmd)]
+       (when (ok-exits (:exit r)) (:out r)))
+     (catch Exception _ nil))))
+
+(defn lines [s] (when s (remove str/blank? (str/split-lines s))))
+
+;; ------------------------------------------------------------ origins
+
+(defn real-path [path]
+  (try (str (fs/real-path path)) (catch Exception _ (str path))))
+
+(defn store? [path] (str/starts-with? (str path) "/gnu/store/"))
+
+(def rpm-cache (atom {}))
+
+(defn rpm-owner
+  "Package that owns PATH, or nil."
+  [path]
+  (let [path (str path)]
+    (if (contains? @rpm-cache path)
+      (@rpm-cache path)
+      (let [out (run ["rpm" "-qf" "--qf" "%{NAME}\n" path])
+            pkg (some-> out lines first)]
+        (swap! rpm-cache assoc path pkg)
+        pkg))))
+
+(def os-files
+  ;; Base names of what os/Containerfile copies into the image.
+  (delay
+    (let [dir (fs/path repo "os" "files")]
+      (if (fs/directory? dir)
+        (set (map (comp str fs/file-name) (filter fs/regular-file? (fs/glob dir "**"))))
+        #{}))))
+
+(defn origin
+  "Where PATH comes from: {:kind :guix|:rpm|:os-image|:unknown :detail ...}."
+  [path]
+  (let [path (str path)
+        rp (real-path path)]
+    (cond
+      (store? rp) {:kind :guix :detail rp}
+      (rpm-owner path) {:kind :rpm :detail (rpm-owner path)}
+      (and (not= rp path) (rpm-owner rp)) {:kind :rpm :detail (rpm-owner rp)}
+      (contains? @os-files (str (fs/file-name rp))) {:kind :os-image :detail "os/files"}
+      :else {:kind :unknown :detail (if (= rp path) "" (str "-> " rp))})))
+
+(defn fine? [o] (not= :unknown (:kind o)))
+
+;; ------------------------------------------------------------ findings
+
+(defn finding
+  "OK?: true (fine), false (suspect) or :skip (the check could not run)."
+  [section ok? item detail]
+  {:section section :ok ok? :item item :detail detail})
+
+(defn registered-ports
+  "Ports listed in home/ports.sexp (read as text: it is data for Guile)."
+  []
+  (let [f (fs/path repo "home" "ports.sexp")]
+    (if (fs/exists? f)
+      (set (map (comp parse-long second)
+                (re-seq #"(?m)^\(port\s+(\d+)" (slurp (str f)))))
+      #{})))
+
+(defn parse-ss-line
+  "One line of `ss -ltnpH' -> {:proto :local :port :name :pid}."
+  [line]
+  (let [cols (str/split (str/trim line) #"\s+")
+        ;; with -t alone ss prints no Netid column
+        cols (if (#{"LISTEN" "UNCONN"} (first cols)) (cons "tcp" cols) cols)
+        local (nth cols 4 nil)
+        users (str/join " " (drop 6 cols))]
+    {:proto (first cols)
+     :local local
+     :port (some->> local (re-find #":(\d+)$") second parse-long)
+     :name (second (re-find #"\(\(\"([^\"]+)\"" users))
+     :pid (some-> (re-find #"pid=(\d+)" users) second parse-long)}))
+
+(defn pid-unit
+  "systemd unit of PID from its cgroup, or nil."
+  [pid]
+  (try
+    (some->> (slurp (str "/proc/" pid "/cgroup"))
+             (re-seq #"/([^/\n]+\.(?:service|scope))")
+             last second)
+    (catch Exception _ nil)))
+
+(defn pid-exe [pid]
+  (try (str (fs/read-link (str "/proc/" pid "/exe"))) (catch Exception _ nil)))
+
+(defn check-sockets []
+  (let [out (run ["ss" "-ltnpH"])
+        ports (registered-ports)]
+    (if-not out
+      [(finding "sockets" :skip "ss" "not found; section skipped")]
+      (for [{:keys [proto local port name pid]} (map parse-ss-line (lines out))
+            :let [exe (some-> pid pid-exe)
+                  o (some-> exe origin)
+                  unit (some-> pid pid-unit)
+                  known (contains? ports port)
+                  problems (cond-> []
+                             (and o (not (fine? o))) (conj "program not from Guix or rpm")
+                             (not known) (conj "port not in home/ports.sexp"))]]
+        (finding "sockets"
+                 (cond (seq problems) false
+                       (nil? pid) :skip
+                       :else true)
+                 (str proto " " local)
+                 (str/join "; "
+                           (remove nil?
+                                   [(when name (str name (when pid (str " pid " pid))))
+                                    (when exe (str exe " [" (clojure.core/name (:kind o)) " " (:detail o) "]"))
+                                    (when unit (str "unit " unit))
+                                    (when (seq problems) (str/join ", " problems))
+                                    (when (nil? pid)
+                                      "owner not visible: another user's (make audit-sockets)")])))))))
+
+(defn parse-show
+  "Blocks of `systemctl show -p ...' (blank-line separated) -> maps."
+  [s]
+  (for [block (str/split (or s "") #"\n\n+")
+        :when (not (str/blank? block))]
+    (into {} (for [l (str/split-lines block)
+                   :let [[k v] (str/split l #"=" 2)]
+                   :when k]
+               [k (or v "")]))))
+
+(defn exec-path
+  "Program of an ExecStart= value ({ path=/x ; argv[]=... }); a bare name
+  (path=sh) is looked up on PATH."
+  [exec-start]
+  (when-let [p (second (re-find #"path=(\S+)" (or exec-start "")))]
+    (if (str/starts-with? p "/")
+      p
+      (some-> (fs/which p) str))))
+
+(defn transient?
+  "Units made at run time (D-Bus activation, systemd-run): no file to own."
+  [file]
+  (boolean (re-find #"^/run/.*/systemd/transient/" (str file))))
+
+(defn check-units-scope [scope]
+  (let [base (if (= scope :user) ["systemctl" "--user"] ["systemctl"])
+        running (some->> (run (into base ["list-units" "--type=service" "--state=running"
+                                          "--no-legend" "--plain"]))
+                         lines (map #(first (str/split % #"\s+"))))
+        enabled (some->> (run (into base ["list-unit-files" "--state=enabled"
+                                          "--no-legend" "--plain"]))
+                         lines (map #(first (str/split % #"\s+"))))
+        units (distinct (concat running enabled))]
+    (if (nil? running)
+      [(finding "units" :skip (str (clojure.core/name scope) " systemd") "not reachable; skipped")]
+      (for [u (parse-show (run (into base (concat ["show" "-p" "Id,FragmentPath,SourcePath,ExecStart"]
+                                                   units))))
+            :let [file (some #(when-not (str/blank? %) %) [(get u "SourcePath") (get u "FragmentPath")])
+                  o (when file
+                      (if (transient? file)
+                        {:kind :runtime :detail "transient"}
+                        (origin file)))
+                  exe (exec-path (get u "ExecStart"))
+                  oe (when exe (origin exe))
+                  bad (cond-> []
+                        (and o (not (fine? o))) (conj "unit file not from Guix, rpm or os/files")
+                        (and oe (not (fine? oe))) (conj "program not from Guix or rpm"))]
+            :when file]
+        (finding "units" (empty? bad)
+                 (str (clojure.core/name scope) " " (get u "Id"))
+                 (str file " [" (clojure.core/name (:kind o)) "]"
+                      (when exe (str "; " exe " [" (clojure.core/name (:kind oe)) "]"))
+                      (when (seq bad) (str "; " (str/join ", " bad)))))))))
+
+(defn check-units [] (concat (check-units-scope :system) (check-units-scope :user)))
+
+(def tool-dirs
+  ;; Where tools land when installed outside Guix and the image.
+  ["/usr/local/bin" "/usr/local/sbin" "/usr/local/lib" "/opt"
+   "~/.local/bin" "~/bin" "~/.cargo/bin" "~/go/bin" "~/.bun/bin" "~/.deno/bin"
+   "~/.npm-global/bin" "~/.local/share/pnpm" "~/.dotnet/tools"
+   "~/.local/share/coursier/bin" "~/.juliaup/bin" "~/.ghcup/bin"
+   "~/.sdkman/candidates" "~/.nvm/versions" "~/.pyenv/versions"
+   "~/.rustup/toolchains" "~/.local/share/uv/tools" "~/.local/share/pipx/venvs"
+   "~/.local/share/JetBrains/Toolbox/scripts" "~/.ollama"])
+
+(defn expand [d] (if (str/starts-with? d "~/") (str home (subs d 1)) d))
+
+(def system-path-dirs #{"/usr/bin" "/usr/sbin" "/bin" "/sbin"})
+
+(defn path-dirs
+  "PATH entries that are neither Guix profiles nor the system's own."
+  []
+  (for [d (str/split (or (System/getenv "PATH") "") #":")
+        :when (and (seq d)
+                   (not (system-path-dirs d))
+                   (not (store? (real-path d)))
+                   (not (str/includes? d ".guix-home"))
+                   (not (str/includes? d ".guix-profile"))
+                   (not (str/includes? d "/var/guix/profiles")))]
+    d))
+
+(def guix-profile-bin (str home "/.guix-home/profile/bin"))
+
+(defn check-bins []
+  (let [dirs (distinct (map expand (concat tool-dirs (path-dirs))))]
+    (for [d dirs
+          :when (fs/directory? d)
+          f (sort (map str (fs/list-dir d)))
+          :let [o (origin f)
+                twin (str guix-profile-bin "/" (fs/file-name f))
+                dup (and (not (fine? o)) (fs/exists? twin))]]
+      (finding "bins" (fine? o) f
+               (str "[" (name (:kind o)) "] " (:detail o)
+                    (when dup "; the Guix profile has it too: delete this copy (it may shadow Guix's)"))))))
+
+(defn check-ostree []
+  (if-let [out (run ["rpm-ostree" "status" "--json"])]
+    (let [booted (first (filter #(get % "booted") (get (json/parse-string out) "deployments")))]
+      (concat
+       [(finding "ostree" true "image" (str (get booted "container-image-reference" (get booted "origin"))))]
+       (for [k ["requested-packages" "requested-local-packages"
+                "requested-base-removals" "requested-base-local-replacements"]
+             item (get booted k)]
+         (finding "ostree" false (str k " " item) "layered on the image; belongs in os/Containerfile or Guix"))))
+    [(finding "ostree" :skip "rpm-ostree" "not found; skipped")]))
+
+(defn check-flatpak []
+  (if-let [out (run ["flatpak" "list" "--app" "--columns=application,installation,origin"])]
+    (let [declared-file (str home "/.config/sem/flatpak-apps")
+          declared (when (fs/exists? declared-file) (set (lines (slurp declared-file))))]
+      (concat
+       (when-not declared
+         [(finding "flatpak" :skip declared-file
+                   "missing (written by make home-reconfigure); --user apps not judged")])
+       (for [[app inst remote] (map #(str/split (str/trim %) #"\s+") (lines out))
+             :let [ok (cond (= inst "user") (if declared (contains? declared app) :skip)
+                            ;; Silverblue installs its own apps from the
+                            ;; fedora remote: part of the OS
+                            (= remote "fedora") true
+                            :else false)]]
+         (finding "flatpak" ok (str app " (" inst ", " remote ")")
+                  (cond (= inst "user") (if (true? ok) "declared in home/flatpak.scm"
+                                            "not declared in home/flatpak.scm")
+                        (true? ok) "Fedora's own system app"
+                        :else "system-wide from a non-Fedora remote; home/flatpak.scm manages --user only")))))
+    [(finding "flatpak" :skip "flatpak" "not found; skipped")]))
+
+(defn check-podman []
+  (if-let [out (run ["podman" "ps" "-a" "--format" "json"])]
+    (for [c (json/parse-string out)
+          :let [labels (or (get c "Labels") {})
+                quadlet (get labels "PODMAN_SYSTEMD_UNIT")
+                toolbox (get labels "com.github.containers.toolbox")
+                cname (first (get c "Names"))]]
+      (finding "podman" (boolean (or quadlet toolbox)) cname
+               (str (get c "Image") ", " (get c "State")
+                    (cond quadlet (str "; quadlet " quadlet)
+                          toolbox "; toolbox (home/toolboxes.sexp)"
+                          :else "; neither a quadlet nor a toolbox"))))
+    [(finding "podman" :skip "podman" "not found; skipped")]))
+
+(defn check-init []
+  (concat
+   (for [l (lines (run ["crontab" "-l"] #{0 1}))
+         :when (not (str/starts-with? (str/trim l) "#"))
+         :when (not (str/starts-with? l "no crontab"))]
+     (finding "init" false (str "crontab: " l) "a user crontab; use a systemd timer in Guix"))
+   (for [f (concat (map #(str home "/" %) [".bashrc" ".bash_profile" ".profile" ".zshrc"
+                                           ".zprofile" ".config/fish/config.fish"])
+                   (mapcat (fn [d] (when (fs/directory? d) (map str (fs/list-dir d))))
+                           [(str home "/.config/autostart")
+                            (str home "/.config/environment.d")
+                            (str home "/.config/systemd/user")
+                            "/etc/profile.d" "/etc/xdg/autostart" "/etc/cron.d"
+                            "/etc/systemd/system" "/etc/systemd/user"]))
+         :when (and (fs/exists? f) (not (fs/directory? f)))
+         :let [o (origin f)]]
+     (finding "init" (fine? o) f (str "[" (name (:kind o)) "] " (:detail o))))))
+
+(def sections
+  (array-map "sockets" check-sockets "units" check-units "bins" check-bins
+             "ostree" check-ostree "flatpak" check-flatpak "podman" check-podman
+             "init" check-init))
+
+;; ------------------------------------------------------------ allowlist
+
+(defn glob->regex
+  "Regex for PATTERN: `*' is any run of characters, a leading `~/' is HOME."
+  [pattern home]
+  (let [pattern (if (str/starts-with? pattern "~/") (str home (subs pattern 1)) pattern)]
+    (re-pattern (str/join ".*" (map #(java.util.regex.Pattern/quote %)
+                                    (str/split pattern #"\*" -1))))))
+
+(defn parse-allow
+  "Entries of an audit-allow.sexp text: [{:pattern RE :glob S :reason S}]."
+  [text home]
+  (for [form (edn/read-string (str "[" text "]"))]
+    (do (when-not (and (seq? form) (= 'allow (first form)) (string? (second form))
+                       (even? (count (drop 2 form))))
+          (throw (ex-info (str "audit-allow.sexp: expected (allow \"PATTERN\" :reason \"...\"): "
+                               (pr-str form)) {})))
+        (let [{:keys [reason]} (apply hash-map (drop 2 form))]
+          {:pattern (glob->regex (second form) home)
+           :glob (second form)
+           :reason (or reason "")}))))
+
+(defn allowlist []
+  (let [f (fs/path repo "home" "audit-allow.sexp")]
+    (if (fs/exists? f) (parse-allow (slurp (str f)) home) [])))
+
+(defn apply-allow
+  "Suspect findings whose item matches an entry become fine, with its reason."
+  [findings allow]
+  (for [{:keys [ok item] :as fnd} findings]
+    (if-let [a (and (false? ok)
+                    (first (filter #(re-matches (:pattern %) (str item)) allow)))]
+      (assoc fnd :ok true :detail (str "allowed (" (:glob a) "): " (:reason a)))
+      fnd)))
+
+;; ------------------------------------------------------------ report
+
+(defn report [findings all?]
+  (doseq [[section items] (group-by :section findings)]
+    (let [bad (filter #(false? (:ok %)) items)
+          shown (if all? items (remove #(true? (:ok %)) items))]
+      (println (str "\n== " section "  (" (count bad) " suspect, "
+                    (count (filter #(true? (:ok %)) items)) " fine)"))
+      (doseq [{:keys [ok item detail]} shown]
+        (println (str "  " (case ok true "ok" false "? " "- ") " " item
+                      (when (seq detail) (str "  —  " detail))))))))
+
+(defn -main [& args]
+  (let [all? (some #{"--all"} args)
+        only (set (map second (filter #(= "--only" (first %)) (partition 2 1 args))))
+        unknown (remove (set (keys sections)) only)]
+    (when (or (some #{"-h" "--help"} args) (seq unknown))
+      (println "usage: sem-audit [--all] [--only SECTION]...; sections:"
+               (str/join " " (keys sections)))
+      (System/exit (if (seq unknown) 2 0)))
+    (println (str "sem-audit " (java.time.LocalDate/now) " on "
+                  (str/trim (or (run ["hostname"]) "?")) " as "
+                  (System/getProperty "user.name")))
+    (println "Not from Guix, an rpm of the image or os/files: check each \"?\" line.")
+    (report (doall (apply-allow
+                    (mapcat (fn [[k f]] (when (or (empty? only) (only k)) (f))) sections)
+                    (allowlist)))
+            all?)))
+
+(when (= *file* (System/getProperty "babashka.file"))
+  (apply -main *command-line-args*))

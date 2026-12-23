@@ -243,7 +243,8 @@ must precede the options scoped to it)."
     merged))
 
 (defun my-dsh-acp--agent-config (harness &optional extra-args buffer-name
-                                         config-options command)
+                                         config-options command
+                                         mcp-servers)
   "Return the agent-shell configuration for HARNESS.
 It starts from the stock agent-shell config of that agent (welcome
 art, icon and session meta), but gets its own identifier, buffer
@@ -251,7 +252,9 @@ name, prompt and client maker.  EXTRA-ARGS are passed to the
 launcher (see `my-dsh-acp--make-client'); BUFFER-NAME replaces the
 harness name as the agent-shell buffer name; CONFIG-OPTIONS override
 the harness's default ACP config options (e.g. its model); COMMAND
-replaces the harness's command."
+replaces the harness's command.  MCP-SERVERS, agent-shell's McpServer
+alists, go to the agent in session/new and session/load; nil leaves
+`agent-shell-mcp-servers' in charge."
   (my-dsh-acp--require-agent-shell)
   (let* ((name (my-dsh-acp--harness-name harness))
          (prompt (concat name "> "))
@@ -267,6 +270,7 @@ replaces the harness's command."
           (alist-get :client-maker config)
           (lambda (buffer)
             (my-dsh-acp--make-client buffer harness extra-args command))
+          (alist-get :mcp-servers config) mcp-servers
           (alist-get :default-config-options config)
           (lambda () (my-dsh-acp--merge-options (symbol-value options-var)
                                                 config-options))
@@ -360,11 +364,11 @@ Do not prompt when only one harness runs in ROOT."
   (pop-to-buffer buffer))
 
 (defun my-dsh-acp--start (root harness &optional session-id command
-                                 buffer-name)
+                                 buffer-name mcp-servers)
   "Start a HARNESS agent-shell for ROOT in a new session.
 With SESSION-ID, resume that session instead.  COMMAND replaces the
-harness's command and BUFFER-NAME its buffer name (see
-`my-dsh-acp--agent-config')."
+harness's command, BUFFER-NAME its buffer name and MCP-SERVERS are the
+session's MCP servers (see `my-dsh-acp--agent-config')."
   (setq session-id (and session-id
                          (not (string-empty-p (string-trim session-id)))
                          (string-trim session-id)))
@@ -390,7 +394,8 @@ harness's command and BUFFER-NAME its buffer name (see
     (condition-case err
         (let ((buffer (agent-shell-start
                        :config (my-dsh-acp--agent-config
-                                harness nil buffer-name nil command)
+                                harness nil buffer-name nil command
+                                mcp-servers)
                        :session-id session-id)))
           (when (buffer-live-p buffer)
             (my-dsh-acp--focus buffer))

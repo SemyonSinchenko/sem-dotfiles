@@ -21,6 +21,13 @@
 ;;   SSH keys   ssh-auth secrets of the registry, to be served by a
 ;;              per-launch ssh-agent.
 ;;   Mounts     extra host directories, read-only or read-write.
+;;   MCP        host MCP servers of `my-desktop-agent-launch-mcp-servers'
+;;              (sysconfig's home/mcp.scm), e.g. github-ro: read-only
+;;              GitHub whose token stays on the host.  The launch starts
+;;              the server's systemd unit, reads its bearer key from
+;;              $XDG_RUNTIME_DIR and hands URL and key to the agent in
+;;              ACP session/new (agent-shell's :mcp-servers); podman
+;;              launches get the port forwarded (--forward-port).
 ;;
 ;; A configuration can be saved as a named preset in the project's
 ;; .dir-locals.el (`my-agent-launch-presets', a safe local variable:
@@ -71,6 +78,8 @@ An alist of (NAME . PLIST), NAME a string.  PLIST keys:
   :secrets    list of (REGISTRY-NAME . VARIABLE), symbol . string
   :ssh        list of registry names (ssh-auth secrets)
   :mounts     list of (DIRECTORY . MODE), string . ro or rw
+  :mcp        list of MCP server names (symbols), see
+              `my-desktop-agent-launch-mcp-servers'
 Only data; see `my-agent-launch-presets-safe-p'.")
 
 (defun my-agent-launch--preset-safe-p (preset)
@@ -95,6 +104,8 @@ Only data; see `my-agent-launch-presets-safe-p'.")
                                                     (stringp (cdr e))))
                                    val)))
                             (:ssh (and (proper-list-p val)
+                                       (seq-every-p #'symbolp val)))
+                            (:mcp (and (proper-list-p val)
                                        (seq-every-p #'symbolp val)))
                             (:mounts
                              (and (proper-list-p val)
@@ -192,6 +203,7 @@ podman launcher passes today, not what the account needs."
 ;;   :secrets    list of (NAME . VARIABLE), the account's own first
 ;;   :ssh        list of registry names
 ;;   :mounts     list of (DIRECTORY . MODE)
+;;   :mcp        list of MCP server names
 ;;   :preset     name of the preset loaded last, or nil
 
 (defvar my-agent-launch--state nil
@@ -211,7 +223,13 @@ podman launcher passes today, not what the account needs."
                           account (my-agent-launch--registry)))
         :ssh nil
         :mounts nil
+        :mcp (my-agent-launch--default-mcp)
         :preset nil))
+
+(defun my-agent-launch--default-mcp ()
+  "Names of the MCP servers that are on in a new launch."
+  (mapcar #'car (seq-filter (lambda (s) (plist-get (cdr s) :default))
+                            my-desktop-agent-launch-mcp-servers)))
 
 (defun my-agent-launch--state-from-preset (root preset)
   "State for ROOT from PRESET, a (NAME . PLIST)."
@@ -225,6 +243,10 @@ podman launcher passes today, not what the account needs."
           :secrets (copy-tree (plist-get plist :secrets))
           :ssh (copy-sequence (plist-get plist :ssh))
           :mounts (copy-tree (plist-get plist :mounts))
+          ;; A preset saved before MCP existed gets the defaults.
+          :mcp (if (plist-member plist :mcp)
+                   (copy-sequence (plist-get plist :mcp))
+                 (my-agent-launch--default-mcp))
           :preset (car preset))))
 
 (defun my-agent-launch--state-to-preset (name state)
@@ -235,7 +257,8 @@ podman launcher passes today, not what the account needs."
               :with-guix (and (plist-get state :with-guix) t)
               :secrets (copy-tree (plist-get state :secrets))
               :ssh (copy-sequence (plist-get state :ssh))
-              :mounts (copy-tree (plist-get state :mounts)))))
+              :mounts (copy-tree (plist-get state :mounts))
+              :mcp (copy-sequence (plist-get state :mcp)))))
 
 (defun my-agent-launch--root ()
   "Project root of the current context."
@@ -331,6 +354,29 @@ NAMES maps a choice to its label (default: `format' %s)."
                         (propertize (symbol-name (cdr m)) 'face 'shadow)))
               (plist-get my-agent-launch--state :mounts))
       (list (propertize "  none" 'face 'shadow))))
+
+(defun my-agent-launch--mcp-lines ()
+  "One info line per MCP server, on or off."
+  (let ((on (plist-get my-agent-launch--state :mcp)))
+    (or (append
+         (mapcar (lambda (s)
+                   (format "  %s %s  %s"
+                           (propertize (symbol-name (car s)) 'face
+                                       (if (memq (car s) on)
+                                           'transient-value
+                                         'transient-inactive-value))
+                           (propertize (if (memq (car s) on) "on" "off")
+                                       'face 'shadow)
+                           (propertize (or (plist-get (cdr s) :doc) "")
+                                       'face 'shadow)))
+                 my-desktop-agent-launch-mcp-servers)
+         (mapcar (lambda (name)
+                   (propertize (format "  %s: not in \
+`my-desktop-agent-launch-mcp-servers'" name) 'face 'error))
+                 (seq-remove (lambda (n)
+                               (assq n my-desktop-agent-launch-mcp-servers))
+                             on)))
+        (list (propertize "  none configured" 'face 'shadow)))))
 
 (defun my-agent-launch--info-children (lines-fn)
   "Transient :setup-children function showing LINES-FN above the keys."
@@ -528,6 +574,21 @@ one agent must not follow the cursor to another."
        :mounts (lambda (old) (seq-remove (lambda (m) (equal (car m) dir))
                                          old))))))
 
+(transient-define-suffix my-agent-launch-toggle-mcp ()
+  "Turn an MCP server on or off for this launch."
+  :transient t
+  :description "toggle MCP server"
+  (interactive)
+  (let ((names (mapcar (lambda (s) (symbol-name (car s)))
+                       my-desktop-agent-launch-mcp-servers)))
+    (unless names
+      (user-error "No `my-desktop-agent-launch-mcp-servers'"))
+    (let ((name (intern (completing-read "MCP server: " names nil t))))
+      (my-agent-launch--update
+       :mcp (lambda (old)
+              (if (memq name old) (remq name old)
+                (append old (list name))))))))
+
 ;; ------------------------------------------------------------------
 ;; Commands: presets
 ;; ------------------------------------------------------------------
@@ -622,7 +683,70 @@ values."
      (mapcan (lambda (m)
                (list "--mount" (format "%s:%s"
                                        (expand-file-name (car m)) (cdr m))))
-             (plist-get state :mounts)))))
+             (plist-get state :mounts))
+     (mapcan (lambda (port) (list "--forward-port" (number-to-string port)))
+             (my-agent-launch--forward-ports state)))))
+
+(defun my-agent-launch--mcp-specs (state)
+  "The (NAME . PLIST) of every MCP server of STATE."
+  (mapcar (lambda (name)
+            (or (assq name my-desktop-agent-launch-mcp-servers)
+                (user-error "Agent launch: MCP server %s is not in \
+`my-desktop-agent-launch-mcp-servers'" name)))
+          (plist-get state :mcp)))
+
+(defun my-agent-launch--forward-ports (state)
+  "Host ports STATE's MCP servers need forwarded (podman only)."
+  (when (eq (plist-get state :isolation) 'podman)
+    (delete-dups (delq nil (mapcar (lambda (s) (plist-get (cdr s) :port))
+                                   (my-agent-launch--mcp-specs state))))))
+
+(defvar my-agent-launch--start-service-function
+  #'my-agent-launch--start-service
+  "Function of a systemd user unit name that starts it.  Tests replace it.")
+
+(defun my-agent-launch--start-service (unit)
+  "Start systemd user UNIT and wait for it (KeePassXC may ask first)."
+  (with-temp-buffer
+    (let ((status (call-process "systemctl" nil t nil
+                                "--user" "start" unit)))
+      (unless (eq status 0)
+        (user-error "Agent launch: systemctl --user start %s failed: %s \
+\(see journalctl --user -u %s)" unit (string-trim (buffer-string)) unit)))))
+
+(defun my-agent-launch--runtime-dir ()
+  "The user's runtime directory ($XDG_RUNTIME_DIR)."
+  (or (getenv "XDG_RUNTIME_DIR")
+      (format "/run/user/%d" (user-uid))))
+
+(defun my-agent-launch--mcp-servers (state)
+  "agent-shell :mcp-servers of STATE: start the units, read the keys.
+The bearer keys go to the agent only (in ACP session/new); nothing is
+stored."
+  (mapcar
+   (lambda (spec)
+     (let* ((plist (cdr spec))
+            (unit (plist-get plist :service))
+            (file (plist-get plist :bearer-file)))
+       (when unit (funcall my-agent-launch--start-service-function unit))
+       `((name . ,(symbol-name (car spec)))
+         (type . "http")
+         (url . ,(plist-get plist :url))
+         (headers
+          . ,(when file
+               (let ((path (expand-file-name
+                            file (my-agent-launch--runtime-dir))))
+                 (unless (file-readable-p path)
+                   (user-error "Agent launch: no bearer key %s (is %s \
+running?)" path (or unit (car spec))))
+                 (list `((name . "Authorization")
+                         (value . ,(concat
+                                    "Bearer "
+                                    (string-trim
+                                     (with-temp-buffer
+                                       (insert-file-contents path)
+                                       (buffer-string)))))))))))))
+   (my-agent-launch--mcp-specs state)))
 
 (defun my-agent-launch--with-guix-p (state)
   "Non-nil when STATE gives the agent the host's guix."
@@ -674,11 +798,18 @@ values."
      "Agent launch (nothing was started)\n\n"
      (format "Project:    %s\n" (plist-get state :root))
      (format "Agent:      %s\n" (plist-get state :agent))
-     (format "Isolation:  %s%s\n\n"
+     (format "Isolation:  %s%s\n"
              (alist-get (plist-get state :isolation)
                         my-agent-launch--isolation-names)
              (if (my-agent-launch--with-guix-p state)
                  ", with the host's guix" ""))
+     (format "MCP:        %s\n\n"
+             (if-let* ((specs (my-agent-launch--mcp-specs state)))
+                 (mapconcat (lambda (s)
+                              (format "%s (%s)" (car s)
+                                      (plist-get (cdr s) :url)))
+                            specs ", ")
+               "none"))
      "Command:\n  " (my-agent-launch--format-command argv)
      "\n\nWhat it would run (--dry-run):\n"
      (let ((default-directory (plist-get state :root)))
@@ -707,10 +838,12 @@ values."
 Return the agent-shell buffer."
   (let* ((harness (my-agent-launch--harness state))
          (argv (my-agent-launch--argv state))
+         (mcp (my-agent-launch--mcp-servers state))
          (buffer (my-dsh-acp--start
                   (plist-get state :root) harness session-id argv
                   (format "%s %s" (my-dsh-acp--harness-name harness)
-                          (plist-get state :agent)))))
+                          (plist-get state :agent))
+                  mcp)))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
         (setq my-agent-launch-spec (copy-tree state)))
@@ -764,7 +897,13 @@ Return the agent-shell buffer."
                                 #'my-agent-launch--mount-lines)
                                children))
     ("m" my-agent-launch-add-mount)
-    ("M" my-agent-launch-remove-mount)]]
+    ("M" my-agent-launch-remove-mount)]
+   ["MCP"
+    :setup-children (lambda (children)
+                      (funcall (my-agent-launch--info-children
+                                #'my-agent-launch--mcp-lines)
+                               children))
+    ("c" my-agent-launch-toggle-mcp)]]
   [["Preset"
     ("p" my-agent-launch-load-preset)
     ("P" my-agent-launch-save-preset)]

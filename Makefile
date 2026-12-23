@@ -19,6 +19,7 @@
 #   SEM_EMACS_CONFIG     the Emacs config while it is not in emacs/
 #                        (default: ~/.local/share/emacs-config if present).
 #   SNAPSHOT_DIR         where os-snapshot writes.
+#   GC_KEEP              home-gc keeps generations younger than this (30d).
 
 SHELL := bash
 .SHELLFLAGS := -euo pipefail -c
@@ -32,6 +33,7 @@ ifeq ($(findstring --no-offload,$(GUIX_BUILD_OPTIONS)),)
   export GUIX_BUILD_OPTIONS := $(strip $(GUIX_BUILD_OPTIONS) --no-offload)
 endif
 BUILD_NETWORK ?= host
+GC_KEEP ?= 30d
 SNAPSHOT_DIR ?= $(HOME)/.local/state/sysconfig/os-snapshot-$(shell date +%Y%m%d-%H%M%S)
 
 ifeq ($(origin SEM_EMACS_CONFIG),undefined)
@@ -112,6 +114,16 @@ home-reconfigure:         ## guix home reconfigure (changes ~)
 
 home-rollback:            ## previous guix home generation
 	$(GUIX) home roll-back
+
+home-gc:                  ## drop home generations older than GC_KEEP (30d), then guix gc
+	$(GUIX) home delete-generations $(GC_KEEP)
+	$(GUIX) gc
+
+audit:                    ## what on this machine is not from Guix or the OS image (read-only)
+	bb bin/sem-audit
+
+audit-sockets:            ## owners of every TCP listener, root's too (sudo, read-only)
+	sudo "$$(command -v bb)" bin/sem-audit --only sockets
 
 check:                    ## all repository checks (bin/sysconfig-check.sh)
 	bin/sysconfig-check.sh

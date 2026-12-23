@@ -135,6 +135,24 @@ class DryRun(unittest.TestCase):
         self.assertIn("env ZAI_API_KEY <- AI/zai", out)
         self.assertIn("ssh-agent <- Infra/k", out)
 
+    def test_forward_port(self):
+        code, out = self.run_dry(
+            ["--account", "claude@work", "--isolation", "podman",
+             "--forward-port", "7332", "--forward-port", "7332"],
+            ["run-claude"])
+        self.assertEqual(code, 0)
+        self.assertIn("run-claude --acp --account work --forward-port 7332\n",
+                      out)
+        code, out = self.run_dry(
+            ["--account", "claude@work", "--isolation", "none",
+             "--forward-port", "7332"], ["claude-agent-acp"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("7332", out)
+        for bad in ("0", "65536", "http"):
+            with self.assertRaises(SystemExit), redirect_stderr_null():
+                sar.parse_args(["--account", "claude@work", "--isolation",
+                                "podman", "--forward-port", bad])
+
     def test_podman_known_hosts(self):
         with tempfile.TemporaryDirectory() as t:
             tmp = Path(t)

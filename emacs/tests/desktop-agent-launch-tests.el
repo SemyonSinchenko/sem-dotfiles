@@ -47,6 +47,11 @@
          (my-desktop-agent-launch-accounts
           '("claude@work" "claude@personal" "dsh@work"))
          (my-desktop-agent-launch-default-isolation 'podman)
+         (my-desktop-agent-launch-mcp-servers
+          '((github-ro :url "http://127.0.0.1:7332/mcp" :port 7332
+                       :service "github-ro-mcp.service"
+                       :bearer-file "github-ro-mcp/bearer" :default t)
+            (other :url "http://127.0.0.1:7400/mcp")))
          (my-agent-launch--state nil))
      ,@body))
 
@@ -103,6 +108,7 @@
                        :secrets '((BENCH_AWS . "AWS_ACCESS_KEY_ID"))
                        :ssh '(aws-fs-benchmark)
                        :mounts '(("~/data" . ro))
+                       :mcp '(other)
                        :preset nil))
           (preset (my-agent-launch--state-to-preset "bench" state)))
      (should (my-agent-launch-presets-safe-p (list preset)))
@@ -172,8 +178,10 @@ keeps its state in the shell."
          started hooked)
      (unwind-protect
          (cl-letf (((symbol-function 'my-dsh-acp--start)
-                    (lambda (root harness session-id command name)
-                      (push (list root harness session-id (car command) name)
+                    (lambda (root harness session-id command name
+                                  &optional mcp)
+                      (push (list root harness session-id (car command) name
+                                  mcp)
                             started)
                       buffer)))
            (let ((my-agent-launch-started-functions
@@ -183,13 +191,79 @@ keeps its state in the shell."
                                         :isolation 'none)
                                   "s-1"))
            (should (equal started
-                          '(("/p/" dsh "s-1" "sem-agent-run" "DSH dsh@work"))))
+                          '(("/p/" dsh "s-1" "sem-agent-run" "DSH dsh@work"
+                             nil))))
            (should (equal hooked (list (cons buffer "dsh@work"))))
            (should (equal (plist-get (buffer-local-value 'my-agent-launch-spec
                                                          buffer)
                                      :agent)
                           "dsh@work")))
        (kill-buffer buffer)))))
+
+;; ------------------------------------------------------------------ MCP
+
+(ert-deftest desktop-agent-launch-mcp-defaults ()
+  "A new launch has the default MCP servers; an old preset gets them too."
+  (desktop-agent-launch-tests--with-registry
+   (should (equal (plist-get (my-agent-launch--default-state
+                              "/p/" "claude@work")
+                             :mcp)
+                  '(github-ro)))
+   (should (equal (plist-get (my-agent-launch--state-from-preset
+                              "/p/" '("old" :agent "claude@work"))
+                             :mcp)
+                  '(github-ro)))
+   (should (equal (plist-get (my-agent-launch--state-from-preset
+                              "/p/" '("off" :agent "claude@work" :mcp nil))
+                             :mcp)
+                  nil))
+   (should (my-agent-launch-presets-safe-p '(("x" :mcp (github-ro)))))
+   (should-not (my-agent-launch-presets-safe-p '(("x" :mcp ("github-ro")))))))
+
+(ert-deftest desktop-agent-launch-mcp-forward-port ()
+  "Only podman launches forward the MCP ports."
+  (desktop-agent-launch-tests--with-registry
+   (let ((my-desktop-agent-launch-command "sem-agent-run")
+         (state (list :root "/p/" :agent "claude@work" :isolation 'podman
+                      :mcp '(github-ro other))))
+     (should (equal (last (my-agent-launch--argv state) 2)
+                    '("--forward-port" "7332")))
+     (should-not (member "--forward-port"
+                         (my-agent-launch--argv
+                          (plist-put (copy-sequence state)
+                                     :isolation 'guix))))
+     (should-error (my-agent-launch--argv
+                    (plist-put (copy-sequence state) :mcp '(nope)))
+                   :type 'user-error))))
+
+(ert-deftest desktop-agent-launch-mcp-servers ()
+  "The launch starts the unit and hands URL and bearer key to agent-shell."
+  (desktop-agent-launch-tests--with-registry
+   (let* ((dir (make-temp-file "mcp-run" t))
+          (started nil)
+          (my-agent-launch--start-service-function
+           (lambda (unit) (push unit started))))
+     (unwind-protect
+         (cl-letf (((symbol-function 'my-agent-launch--runtime-dir)
+                    (lambda () dir)))
+           (make-directory (expand-file-name "github-ro-mcp" dir))
+           (with-temp-file (expand-file-name "github-ro-mcp/bearer" dir)
+             (insert "k3y\n"))
+           (should (equal (my-agent-launch--mcp-servers
+                           (list :mcp '(github-ro other)))
+                          '(((name . "github-ro") (type . "http")
+                             (url . "http://127.0.0.1:7332/mcp")
+                             (headers ((name . "Authorization")
+                                       (value . "Bearer k3y"))))
+                            ((name . "other") (type . "http")
+                             (url . "http://127.0.0.1:7400/mcp")
+                             (headers)))))
+           (should (equal started '("github-ro-mcp.service")))
+           (delete-file (expand-file-name "github-ro-mcp/bearer" dir))
+           (should-error (my-agent-launch--mcp-servers
+                          (list :mcp '(github-ro)))
+                         :type 'user-error))
+       (delete-directory dir t)))))
 
 (provide 'desktop-agent-launch-tests)
 ;;; desktop-agent-launch-tests.el ends here

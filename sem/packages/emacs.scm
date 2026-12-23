@@ -145,8 +145,8 @@ run).")
 ;;; ------------------------------------------------ own: lexicon-org
 
 (define-public emacs-lexicon-org
-  (let ((commit "c63b5dee6772a057187a4ccd2b518a9ac796ca03")
-        (revision "0"))
+  (let ((commit "706e6472ceeaa1dfa6771c44ef9bed994669a7a3")
+        (revision "1"))
     (package
       (name "emacs-lexicon-org")
       (version (git-version "0" revision commit))
@@ -154,22 +154,23 @@ run).")
        (origin
          (method git-fetch)
          (uri (git-reference
-               (url "https://github.com/SemyonSinchenko/Lexicon")
+               (url "https://github.com/SemyonSinchenko/lexicon-emacs")
                (commit commit)))
          (file-name (git-file-name name version))
          (sha256
-          (base32 "0mi265svg5kja19skdmg0rdqhg41sckhxz2cdagm0s5a6lnrmqaj"))))
+          (base32 "0xadcabjy7aq5zqhpawm4p3gi6sbpijlj0i1bz4gkdb80vagfi25"))))
       (build-system emacs-build-system)
       (arguments
        (list #:tests? #f
              #:phases
              #~(modify-phases %standard-phases
                  (add-after 'unpack 'chdir (lambda _ (chdir "emacs"))))))
-      (home-page "https://github.com/SemyonSinchenko/Lexicon")
+      (home-page "https://github.com/SemyonSinchenko/lexicon-emacs")
       (synopsis "Org front-end for Lexicon")
       (description "The Elisp part of Lexicon (the emacs/ directory of the
 repository).")
-      (license license:gpl3+))))
+      ;; LICENSE of the repository: MIT.
+      (license license:expat))))
 
 ;;; ---------------------------------- snapshots on top of the main channel
 
@@ -523,7 +524,7 @@ is on load-path and keep a list of missing ones.")
 (define-public emacs-sem-secrets
   (package
     (name "emacs-sem-secrets")
-    (version "0.1")
+    (version "0.3.1")
     (source (local-file (string-append
                          (dirname (search-path %load-path
                                                "sem/packages/emacs.scm"))
@@ -534,6 +535,8 @@ is on load-path and keep a list of missing ones.")
     (home-page #f)
     (synopsis "Secret registry rotation workflow for Emacs")
     (description "Secret registry (secrets/registry.sexp, @code{read} only):
-rotation.org with rotation dates, DONE updates the registry, key
-registration and rotation via keepassxc-cli, ssh-keygen and gh.")
+rotation.org with rotation and expiry dates, DONE updates the registry,
+registration and update of values over the Secret Service (KeePassXC) or
+keepassxc-cli, a dashboard of due and expiry dates, key rotation via
+ssh-keygen and gh, and a prefix keymap for the commands.")
     (license license:gpl3+)))

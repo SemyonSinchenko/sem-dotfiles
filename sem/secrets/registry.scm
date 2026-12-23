@@ -124,8 +124,30 @@
                  (format #f "~a: :vault ~s: an env entry is titled with the variable name (Group/service/~a)"
                          n vault n)))
           (and (not (list? (secret-consumers s)))
-               (format #f "~a: :consumers is not a list" n))))))
+               (format #f "~a: :consumers is not a list" n))
+          (let ((every (secret-ref s 'rotate-every)))
+            (and every
+                 (not (and (exact-integer? every) (positive? every)))
+                 (format #f "~a: :rotate-every ~s: a positive number of days" n every)))
+          (let ((rotated (secret-ref s 'rotated)))
+            (and rotated
+                 (not (eq? rotated 'unknown))
+                 (not (iso-date? rotated))
+                 (format #f "~a: :rotated ~s: use \"YYYY-MM-DD\" or unknown" n rotated)))
+          (let ((expires (secret-ref s 'expires)))
+            (and expires
+                 (not (iso-date? expires))
+                 (format #f "~a: :expires ~s: use \"YYYY-MM-DD\"" n expires)))))))
     secrets)))
+
+(define (iso-date? x)
+  "True if X is a \"YYYY-MM-DD\" string (the digits are not range-checked)."
+  (and (string? x)
+       (= (string-length x) 10)
+       (every (lambda (i)
+                (let ((c (string-ref x i)))
+                  (if (memv i '(4 7)) (char=? c #\-) (char-numeric? c))))
+              (iota 10))))
 
 (define (vault-path? str)
   "True if STR is a KeePassXC entry path \"Group/.../title\": groups are

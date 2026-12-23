@@ -4,8 +4,10 @@
 ;; Local AI text transforms via lexicon-cli: region is replaced
 ;; with an smerge conflict
 ;; (top = original, bottom = AI result).  Keys live under the C-c l
-;; prefix (see modules/desktop-keys.el).  The module is optional: it
-;; needs the local checkout from `my-desktop-lexicon-dir'.
+;; prefix (see modules/desktop-keys.el).  lexicon-org comes from the
+;; Guix Emacs profile (emacs-lexicon-org); `my-desktop-lexicon-dir'
+;; points at a development checkout instead.  lexicon-cli comes from
+;; the Guix home profile.
 
 ;;; Code:
 
@@ -14,13 +16,16 @@
 (let ((dir (and my-desktop-lexicon-dir
                 (expand-file-name my-desktop-lexicon-dir))))
   (cond
-   ((not dir))                            ; explicitly disabled
-   ((not (file-directory-p dir))
+   ((and dir (not (file-directory-p dir)))
     (my-desktop--warn
      "lexicon: %s not found; AI text transforms (C-c l ...) are \
-disabled. Clone the Lexicon repo (it ships emacs/lexicon-org.el) \
-and set my-desktop-lexicon-dir, or set \
-my-desktop-enable-lexicon to nil" dir))
+disabled. Fix my-desktop-lexicon-dir or set it to nil to use \
+the Guix package" dir))
+   ((and (not dir) (not (locate-library "lexicon-org")))
+    (my-desktop--warn
+     "lexicon: lexicon-org is not on the load-path (emacs-lexicon-org \
+of the Guix Emacs profile); AI text transforms (C-c l ...) are \
+disabled"))
    (t
     ;; Force the bundled (llama.cpp) backend: local, no Ollama
     ;; needed.  Nil keeps the lexicon-cli default.  Set before first
@@ -28,10 +33,13 @@ my-desktop-enable-lexicon to nil" dir))
     (when my-desktop-lexicon-inference
       (setenv "LEXICON_INFERENCE" my-desktop-lexicon-inference))
     (use-package lexicon-org
-      :ensure nil                    ; local package, not on MELPA
+      :ensure nil                    ; Guix package or a checkout
       :defer t
       :init
-      (add-to-list 'load-path dir)
+      (when dir (add-to-list 'load-path dir))
+      :config
+      (when my-desktop-lexicon-model
+        (setq lexicon-org-model my-desktop-lexicon-model))
       :commands (lexicon-org-transform
                  lexicon-org-transform-prompt
                  lexicon-org-download

@@ -16,9 +16,11 @@
 #   lint       guix lint of the sem channel, offline              ~11 s
 #   container  guix home container smoke test                     ~10 s
 #   ert        ERT for sem-secrets.el (tests/sem-secrets/run.sh)  ~4 s
-#   agentrun   agents/sem-agent-run: tests/agent-run (a throwaway keyring)
+#   agentrun   agents/sem-agent-run: tests/agent-run (a throwaway keyring);
+#              agents/github-ro-mcp: tests/github-ro-mcp (a fake MCP server)
 #   kdbx       bin/sem-kdbx-check: its tests on a throwaway KDBX, and
 #              its reader over secrets/registry.sexp              ~10 s
+#   audit      bin/sem-audit (babashka): tests/audit           ~2 s
 #   gulie      Guile linter (.gulie.sexp, bin/gulie-run) over the
 #              given modules, or all of them           ~1 s + 0.3 s/file
 #   flags      LOUD flags: changes the human must read by eye.
@@ -63,7 +65,7 @@ esac
 have_guix() {
   [ "${SEM_GUIX:-}" = host ] || command -v guix >/dev/null && return 0
   echo "sysconfig-check: guix not found. To commit without the Guix checks:" >&2
-  echo "  SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,agent-run,guile-lint git commit …" >&2
+  echo "  SKIP=guix-home-build,guix-lint,guix-home-container,ert-sem-secrets,kdbx-check,agent-run,audit,guile-lint git commit …" >&2
   return 1
 }
 G=(guix time-machine -C channels.scm --)
@@ -121,8 +123,19 @@ step_agentrun() {
   # Unit tests, plus a launch over a throwaway gnome-keyring Secret Service.
   local out rc
   out=$("${G[@]}" shell python python-secretstorage dbus gnome-keyring openssh -- \
-        python3 -I -m unittest discover -s tests/agent-run 2>&1); rc=$?
+        sh -c 'python3 -I -m unittest discover -s tests/agent-run &&
+               python3 -I -m unittest discover -s tests/github-ro-mcp' 2>&1); rc=$?
   [ "$rc" = 0 ] || printf '%s\n' "$out" | quiet | tail -25
+  return $rc
+}
+
+step_audit() {
+  have_guix || return 1
+  local bb out rc
+  bb=$("${G[@]}" build -L "$PWD" -e '(@ (sem packages binaries) babashka-bin)' 2>/dev/null | tail -1)
+  [ -x "$bb/bin/bb" ] || { echo "audit: babashka-bin did not build" >&2; return 1; }
+  out=$(PATH="$bb/bin:$PATH" bb tests/audit/sem_audit_test.clj 2>&1); rc=$?
+  [ "$rc" = 0 ] || printf '%s\n' "$out" | tail -25
   return $rc
 }
 
@@ -196,8 +209,8 @@ step_flags() {
 if [ $# -gt 0 ]; then
   s=$1; shift
   case $s in
-    build|lint|container|ert|kdbx|agentrun|gulie|flags) "step_$s" "$@"; exit $? ;;
-    *) echo "sysconfig-check: unknown step $s (build|lint|container|ert|kdbx|agentrun|gulie|flags)" >&2; exit 2 ;;
+    build|lint|container|ert|kdbx|agentrun|audit|gulie|flags) "step_$s" "$@"; exit $? ;;
+    *) echo "sysconfig-check: unknown step $s (build|lint|container|ert|kdbx|agentrun|audit|gulie|flags)" >&2; exit 2 ;;
   esac
 fi
 

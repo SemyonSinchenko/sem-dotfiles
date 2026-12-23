@@ -182,7 +182,7 @@
 (setq my-desktop-enable-quelpa nil)
 (setq my-desktop-enable-apheleia t)     ; format on save in configs, C-x x f
 (setq my-desktop-enable-yasnippet t)    ; snippets from my-desktop-snippets-dir
-(setq my-desktop-enable-lexicon t)      ; AI text transforms, needs my-desktop-lexicon-dir
+(setq my-desktop-enable-lexicon t)      ; AI text transforms (emacs-lexicon-org, Guix)
 (setq my-desktop-enable-kitsu t)        ; kitsu.app tracker: dashboard, search, trending
 ;; Kitsu login: KeePassXC entry (UserName + password) via the Secret Service.
 (setq my-desktop-kitsu-secret-path "/Personal/KITSU_APP")
@@ -302,8 +302,9 @@
 ;;       ln -s ~/sem-dev-container/bins/run-codex ~/.local/bin/run-codex
 ;;     Codex logs in once: run-codex --exec codex login --device-auth.
 ;;     C-c a d r opens the launch menu (agent account, isolation,
-;;     secrets from the registry, SSH keys, mounts, presets in
-;;     .dir-locals.el; a prototype: RET only shows the plan).
+;;     secrets from the registry, SSH keys, mounts, host MCP servers
+;;     such as read-only GitHub (my-desktop-agent-launch-mcp-servers),
+;;     presets in .dir-locals.el; C-c C-c launches, d shows the plan).
 ;;     C-c a d p asks DSH, Claude or Codex, then opens/focuses that
 ;;     agent for this perspective through agent-shell (run-dsh /
 ;;     run-claude / run-codex --acp); a new shell always starts a new
@@ -486,9 +487,12 @@
 ;; (setq my-desktop-csv-align-width 40)
 ;; (setq my-desktop-csv-align-size-limit (* 10 1024 1024))
 ;; (setq my-desktop-rainbow-csv-size-limit (* 10 1024 1024))
-;; lexicon-org location (AI text transforms, C-c l ...); the module
-;; warns and stays off until the checkout exists:
-;; (setq my-desktop-lexicon-dir "~/github/Lexicon/emacs")
+;; lexicon-org development checkout (AI text transforms, C-c l ...);
+;; nil uses emacs-lexicon-org from the Guix Emacs profile:
+;; (setq my-desktop-lexicon-dir "~/github/lexicon-emacs/emacs")
+;; lexicon model: a tier ("1.2b", "2b", ...) or a GGUF file name from
+;; ~/.local/share/models/gguf (home/models.sexp); nil keeps the default:
+;; (setq my-desktop-lexicon-model "Qwen_Qwen3.5-2B-Q4_K_M.gguf")
 ;; lexicon-cli backend (LEXICON_INFERENCE); nil keeps the tool default:
 ;; (setq my-desktop-lexicon-inference "bundled")
 

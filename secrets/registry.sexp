@@ -120,6 +120,19 @@
   :rotated unknown
   :status revoke)
 
+(secret GITHUB_RO_MCP_TOKEN
+  :kind env
+  :vault "Dev/GitHub/GITHUB_RO_MCP_TOKEN"
+  :registered-at ((provider "github.com/settings/tokens"))
+  ;; github-ro-mcp: the read-only GitHub MCP of the agents (home/mcp.scm);
+  ;; the token never leaves the host.
+  :consumers (github-ro-mcp)
+  :note "Classic PAT, scopes repo + read:org; GitHub's default expiry of 30 days. C-c x u (sem-secrets-update) sets a new value."
+  :rotate-every 30
+  :rotated "2026-12-23"
+  :expires "2027-01-22"
+  :status live)
+
 ;;; ---------------------------------------------------------------- ssh
 
 (secret github-auth

@@ -732,7 +732,8 @@ from `my-desktop-snippets-dir' (same templates as the IDE)."
 
 (defcustom my-desktop-enable-lexicon t
   "Load the lexicon-org module (AI text transforms, C-c l ...).
-Needs the local checkout from `my-desktop-lexicon-dir'."
+Uses emacs-lexicon-org from the Guix Emacs profile, or the
+checkout in `my-desktop-lexicon-dir' when that is set."
   :type 'boolean
   :group 'my-desktop)
 
@@ -1119,6 +1120,30 @@ on the host store; none: the host."
   :type '(choice (const podman) (const guix) (const none))
   :group 'my-desktop)
 
+(defcustom my-desktop-agent-launch-mcp-servers
+  '((github-ro
+     :url "http://127.0.0.1:7332/mcp"
+     :port 7332
+     :service "github-ro-mcp.service"
+     :bearer-file "github-ro-mcp/bearer"
+     :default t
+     :doc "GitHub, read-only, owners semyonsinchenko/apache/querygraph"))
+  "MCP servers on the host that a launch (`C-c a d r') can give an agent.
+An alist of (NAME . PLIST), NAME a symbol.  PLIST keys:
+  :url          streamable-HTTP URL, as the agent sees it
+  :port         host loopback port to forward into a podman container
+                (sem-agent-run --forward-port); guix and none share the
+                host's network
+  :service      systemd user unit started before the launch, or nil
+  :bearer-file  file under $XDG_RUNTIME_DIR holding the bearer key the
+                agent sends, or nil
+  :default      non-nil: on in a new launch
+  :doc          one line for the menu
+The servers are sysconfig's (home/mcp.scm); the ports come from
+home/ports.sexp and must match it."
+  :type '(alist :key-type symbol :value-type plist)
+  :group 'my-desktop)
+
 ;; ------------------------------------------------------------------
 ;; 9c'. Work items (desktop-work): branches, PRs and their ACP sessions
 ;; ------------------------------------------------------------------
@@ -1436,11 +1461,21 @@ reads the same variables, as in the IDE."
   :type 'integer
   :group 'my-desktop)
 
-(defcustom my-desktop-lexicon-dir "~/github/Lexicon/emacs"
-  "Directory of the local lexicon-org checkout (the folder that
-contains lexicon-org.el).  When it does not exist, the lexicon
-module is skipped with a warning.  Set nil to disable explicitly."
+(defcustom my-desktop-lexicon-dir nil
+  "Directory of a development checkout of lexicon-org (the folder
+that contains lexicon-org.el), loaded instead of the
+emacs-lexicon-org package of the Guix Emacs profile.  Nil (the
+default) uses the package.  To turn the module off, set
+`my-desktop-enable-lexicon' to nil."
   :type '(choice directory (const nil))
+  :group 'my-desktop)
+
+(defcustom my-desktop-lexicon-model nil
+  "Model of lexicon-cli's bundled backend (`lexicon-org-model').
+A tier (\"1.2b\", \"2.6b\", \"2b\", \"0.8b\") or the file name of a GGUF
+in ~/.local/share/models/gguf (the list is home/models.sexp), e.g.
+\"Qwen_Qwen3.5-2B-Q4_K_M.gguf\".  Nil keeps the lexicon-org default."
+  :type '(choice (const :tag "lexicon-org default" nil) string)
   :group 'my-desktop)
 
 (defcustom my-desktop-lexicon-inference "bundled"

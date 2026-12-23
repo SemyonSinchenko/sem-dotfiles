@@ -218,12 +218,18 @@ Always include `lexical-binding: t` at the top of every file.
     buffer overview, `g` ghostel buffer picker); `C-x b` / `C-x k` are
     workspace-scoped.
   - `C-c s` - social prefix (b bluesky, h hackernews, l lemmy, r reddit,
-    t telegram); `C-c K` - kitsu prefix (d dashboard, s search, t
+    t telegram); `C-c x` - secrets prefix (sem-secrets.el from the Guix
+    profile: a add, u update a value (pick from the registry), d
+    dashboard by due/expiry date, r rotate, w where, m mark rotated,
+    o rotation.org, g regenerate it, f visit the registry), bound only when the package
+    is installed; `C-c K` - kitsu prefix (d dashboard, s search, t
     trending), bound only when `desktop-kitsu' is loaded;
     `C-c a` - AI prefix (a chat; d ACP agents menu, DSH, Claude or Codex
     [r launch menu (desktop-agent-launch.el: account, isolation (g:
     the host's guix inside a guix isolation),
-    registry secrets, SSH keys, mounts, .dir-locals.el presets; C-c C-c
+    registry secrets, SSH keys, mounts, host MCP servers (c: toggle;
+    github-ro on by default, see `my-desktop-agent-launch-mcp-servers'),
+    .dir-locals.el presets; C-c C-c
     starts it through sysconfig's sem-agent-run, d shows the command
     and its --dry-run), p run/focus (asks the harness,
     always a new session), o resume
