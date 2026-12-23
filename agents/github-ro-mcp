@@ -16,7 +16,13 @@ its children; an agent gets an URL and a bearer key.
   made at start and written to DIR/bearer (0600); a restart makes a new
   one.  Requests with a foreign Host or Origin are refused (DNS
   rebinding).
-* Policy, on top of the server's own --read-only:
+* Read-only, twice:
+  - the bridge refuses to start unless SERVER-COMMAND has --read-only
+    (and sets GITHUB_READ_ONLY=1 for the child as well);
+  - only tools the server annotates with readOnlyHint are listed and
+    may be called; the bridge asks the server for its tool list itself
+    before the first call of a session.
+* Policy:
   - only the MCP methods in ALLOWED_METHODS pass; prompts and
     completions are not offered;
   - every tool call must name owners from --owners: its `owner'/`org'
@@ -62,6 +68,9 @@ ALLOWED_METHODS = {
 }
 # Capabilities of the server that are not passed on.
 HIDDEN_CAPABILITIES = ("prompts", "completions")
+READ_ONLY_FLAG = "--read-only"
+READ_ONLY_ENV = "GITHUB_READ_ONLY"
+MAX_TOOL_PAGES = 20
 # Tools that name no owner and reveal only the token's own account.
 OWNERLESS_TOOLS = {"get_me", "get_teams"}
 OWNER_ARGS = ("owner", "org")
@@ -94,6 +103,22 @@ def check_owner(owner: object, owners: set[str]) -> None:
                      f"(allowed: {', '.join(sorted(owners))})")
 
 
+def check_server_command(command: list[str]) -> None:
+    """Raise Denied unless COMMAND starts the server read-only."""
+    flags = [a for a in command
+             if a == READ_ONLY_FLAG or a.startswith(READ_ONLY_FLAG + "=")]
+    if not flags:
+        raise Denied(f"the server command has no {READ_ONLY_FLAG}")
+    for a in flags:
+        if a not in (READ_ONLY_FLAG, READ_ONLY_FLAG + "=true"):
+            raise Denied(f"the server command has {a}")
+
+
+def tool_read_only(tool: object) -> bool:
+    ann = tool.get("annotations") if isinstance(tool, dict) else None
+    return isinstance(ann, dict) and ann.get("readOnlyHint") is True
+
+
 def check_tool_call(name: str, args: dict, owners: set[str]) -> None:
     """Raise Denied unless tool NAME with ARGS stays within OWNERS."""
     if not isinstance(args, dict):
@@ -124,6 +149,8 @@ def check_tool_call(name: str, args: dict, owners: set[str]) -> None:
 
 def tool_visible(tool: dict) -> bool:
     """Whether a call of TOOL can ever pass `check_tool_call'."""
+    if not tool_read_only(tool):
+        return False
     name = tool.get("name", "")
     props = (tool.get("inputSchema") or {}).get("properties") or {}
     return (name in OWNERLESS_TOOLS or name.startswith("search_")
@@ -146,6 +173,7 @@ class Session:
     pending: dict[str, queue.Queue] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     last_used: float = field(default_factory=time.monotonic)
+    ro_tools: set[str] | None = None
 
     def alive(self) -> bool:
         return self.proc.poll() is None
@@ -172,6 +200,33 @@ class Session:
         if reply is None:
             raise ConnectionError("the GitHub MCP server exited")
         return reply
+
+    def read_only_tools(self) -> set[str]:
+        """Names of the tools the server annotates as read-only."""
+        if self.ro_tools is not None:
+            return self.ro_tools
+        names: set[str] = set()
+        cursor = None
+        try:
+            for _ in range(MAX_TOOL_PAGES):
+                reply = self.request(
+                    {"jsonrpc": "2.0", "id": f"{PROG}-{secrets.token_hex(8)}",
+                     "method": "tools/list",
+                     "params": {"cursor": cursor} if cursor else {}},
+                    REQUEST_TIMEOUT)
+                result = reply.get("result")
+                if not isinstance(result, dict):
+                    raise Denied("the server did not list its tools")
+                for t in result.get("tools") or []:
+                    if tool_read_only(t):
+                        names.add(t.get("name"))
+                cursor = result.get("nextCursor")
+                if not cursor:
+                    break
+        except (queue.Empty, ConnectionError, OSError, ValueError) as exc:
+            raise Denied(f"the server did not list its tools: {exc}")
+        self.ro_tools = names
+        return names
 
     def read_loop(self) -> None:
         for raw in self.proc.stdout:
@@ -213,6 +268,7 @@ class Bridge:
         self.owners = owners
         self.env = {k: v for k, v in os.environ.items() if k != TOKEN_VAR}
         self.env[CHILD_TOKEN_VAR] = token
+        self.env[READ_ONLY_ENV] = "1"
         self.sessions: dict[str, Session] = {}
         self.lock = threading.Lock()
 
@@ -396,6 +452,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 check_tool_call(str(params.get("name")),
                                 params.get("arguments") or {},
                                 self.bridge.owners)
+                if params.get("name") not in session.read_only_tools():
+                    raise Denied(f"tool {params.get('name')} is not "
+                                 "read-only")
                 log(f"tool {params.get('name')}: allowed")
             elif method == "resources/read":
                 check_resource(params.get("uri"), self.bridge.owners)
@@ -483,6 +542,11 @@ def parse_args(argv):
 
 def main(argv=None) -> int:
     a, owners = parse_args(argv)
+    try:
+        check_server_command(a.command)
+    except Denied as exc:
+        log(f"refusing to start: {exc}")
+        return 1
     token = os.environ.pop(TOKEN_VAR, "")
     if not token:
         log(f"${TOKEN_VAR} is empty (KeePassXC locked, or the entry is "

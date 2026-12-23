@@ -133,13 +133,14 @@ repos:
         files: ^(channels\.scm|bin/sem-kdbx-check|tests/(kdbx-check|value-hashes)/|secrets/(registry\.sexp|value-hashes\.tsv))$
 
       # agents/sem-agent-run: unit tests and a launch over a throwaway keyring;
-      # agents/github-ro-mcp: policy and HTTP tests over a fake MCP server.
+      # agents/github-ro-mcp: policy and HTTP tests over a fake MCP server,
+      # and read-only tests over the pinned github-mcp-server.
       - id: agent-run
         name: sem-agent-run, github-ro-mcp (tests)
         entry: bin/sysconfig-check.sh agentrun
         language: script
         pass_filenames: false
-        files: ^(channels\.scm|agents/(sem-agent-run|github-ro-mcp)|tests/(agent-run|github-ro-mcp)/)
+        files: ^(channels\.scm|agents/(sem-agent-run|github-ro-mcp)|tests/(agent-run|github-ro-mcp)/|home/mcp\.scm|sem/packages/binaries\.scm)
 
       # bin/sem-audit (babashka): parsers and classification.
       - id: audit

@@ -17,7 +17,8 @@
 #   container  guix home container smoke test                     ~10 s
 #   ert        ERT for sem-secrets.el (tests/sem-secrets/run.sh)  ~4 s
 #   agentrun   agents/sem-agent-run: tests/agent-run (a throwaway keyring);
-#              agents/github-ro-mcp: tests/github-ro-mcp (a fake MCP server)
+#              agents/github-ro-mcp: tests/github-ro-mcp (a fake MCP server,
+#              and the pinned github-mcp-server for read-only)
 #   kdbx       bin/sem-kdbx-check: its tests on a throwaway KDBX, and
 #              its reader over secrets/registry.sexp              ~10 s
 #   audit      bin/sem-audit (babashka): tests/audit           ~2 s
@@ -121,8 +122,13 @@ step_kdbx() {
 step_agentrun() {
   have_guix || return 1
   # Unit tests, plus a launch over a throwaway gnome-keyring Secret Service.
-  local out rc
-  out=$("${G[@]}" shell python python-secretstorage dbus gnome-keyring openssh -- \
+  # tests/github-ro-mcp also runs the pinned github-mcp-server itself, to
+  # prove that its --read-only and annotations hide every write tool.
+  local out rc gms
+  gms=$("${G[@]}" build -L "$PWD" -e '(@ (sem packages binaries) github-mcp-server-bin)' 2>/dev/null | tail -1)
+  [ -x "$gms/bin/github-mcp-server" ] || { echo "agentrun: github-mcp-server-bin did not build" >&2; return 1; }
+  out=$(GITHUB_MCP_SERVER="$gms/bin/github-mcp-server" \
+        "${G[@]}" shell python python-secretstorage dbus gnome-keyring openssh -- \
         sh -c 'python3 -I -m unittest discover -s tests/agent-run &&
                python3 -I -m unittest discover -s tests/github-ro-mcp' 2>&1); rc=$?
   [ "$rc" = 0 ] || printf '%s\n' "$out" | quiet | tail -25

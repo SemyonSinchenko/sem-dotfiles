@@ -6,6 +6,11 @@ The policy tests need nothing.  The HTTP tests start the bridge on a free
 loopback port in front of a fake stdio MCP server (a Python script that
 answers initialize, tools/list and tools/call, and reports which token
 it got); no network, no GitHub.
+
+The RealServer tests run the real github-mcp-server named by
+$GITHUB_MCP_SERVER (bin/sysconfig-check.sh agentrun sets it) with a fake
+token: listing tools needs no network.  Without the variable they are
+skipped.
 """
 
 import importlib.machinery
@@ -38,11 +43,17 @@ FAKE_VALUE = "fake-token-for-tests"
 
 FAKE_SERVER = textwrap.dedent('''
     import json, os, sys
+    RO = {"readOnlyHint": True}
     TOOLS = [
-        {"name": "get_me", "inputSchema": {"properties": {}}},
-        {"name": "issue_read", "inputSchema": {"properties": {"owner": {}, "repo": {}}}},
-        {"name": "search_code", "inputSchema": {"properties": {"query": {}}}},
-        {"name": "mystery", "inputSchema": {"properties": {"x": {}}}},
+        {"name": "get_me", "inputSchema": {"properties": {}}, "annotations": RO},
+        {"name": "issue_read", "inputSchema": {"properties": {"owner": {}, "repo": {}}},
+         "annotations": RO},
+        {"name": "search_code", "inputSchema": {"properties": {"query": {}}},
+         "annotations": RO},
+        {"name": "mystery", "inputSchema": {"properties": {"x": {}}}, "annotations": RO},
+        {"name": "issue_write", "inputSchema": {"properties": {"owner": {}, "repo": {}}},
+         "annotations": {"readOnlyHint": False}},
+        {"name": "unannotated", "inputSchema": {"properties": {"owner": {}, "repo": {}}}},
     ]
     for line in sys.stdin:
         msg = json.loads(line)
@@ -135,11 +146,50 @@ class Policy(unittest.TestCase):
                 grm.check_resource(uri, OWNERS)
 
     def test_visible(self):
-        self.assertTrue(grm.tool_visible({"name": "get_me"}))
+        ro = {"readOnlyHint": True}
+        self.assertTrue(grm.tool_visible({"name": "get_me", "annotations": ro}))
         self.assertTrue(grm.tool_visible(
-            {"name": "x", "inputSchema": {"properties": {"owner": {}}}}))
+            {"name": "x", "inputSchema": {"properties": {"owner": {}}},
+             "annotations": ro}))
         self.assertFalse(grm.tool_visible(
-            {"name": "x", "inputSchema": {"properties": {"y": {}}}}))
+            {"name": "x", "inputSchema": {"properties": {"y": {}}},
+             "annotations": ro}))
+        # Not read-only: hidden whatever the arguments.
+        for ann in (None, {}, {"readOnlyHint": False},
+                    {"readOnlyHint": "true"}):
+            tool = {"name": "get_me",
+                    "inputSchema": {"properties": {"owner": {}}}}
+            if ann is not None:
+                tool["annotations"] = ann
+            self.assertFalse(grm.tool_visible(tool), ann)
+
+    def test_server_command(self):
+        for cmd in (["srv", "stdio", "--read-only"],
+                    ["srv", "stdio", "--read-only=true", "--toolsets=x"]):
+            grm.check_server_command(cmd)
+        for cmd in (["srv", "stdio"],
+                    ["srv", "stdio", "--read-only=false"],
+                    ["srv", "stdio", "--read-only", "--read-only=false"],
+                    ["srv", "stdio", "--read-only=0"],
+                    ["srv", "stdio", "--read-onlyx"]):
+            with self.assertRaises(grm.Denied, msg=cmd):
+                grm.check_server_command(cmd)
+
+
+class Startup(unittest.TestCase):
+    def test_refuses_without_read_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            env = dict(os.environ)
+            env[grm.TOKEN_VAR] = FAKE_VALUE
+            r = subprocess.run(
+                [sys.executable, "-I", str(SCRIPT),
+                 "--listen", f"127.0.0.1:{free_port()}",
+                 "--owners", "apache", "--runtime-dir", tmp,
+                 "--", "github-mcp-server", "stdio"],
+                env=env, capture_output=True, text=True, timeout=10)
+            self.assertEqual(r.returncode, 1)
+            self.assertIn("refusing to start", r.stderr)
+            self.assertFalse((Path(tmp) / "bearer").exists())
 
 
 def free_port() -> int:
@@ -164,7 +214,7 @@ class Http(unittest.TestCase):
              "--listen", f"127.0.0.1:{cls.port}",
              "--owners", ",".join(sorted(OWNERS)),
              "--runtime-dir", str(cls.rundir),
-             "--", sys.executable, "-I", str(fake)],
+             "--", sys.executable, "-I", str(fake), "--read-only"],
             env=env, stderr=subprocess.PIPE, text=True)
         deadline = time.monotonic() + 10
         while not (cls.rundir / "bearer").exists():
@@ -260,6 +310,20 @@ class Http(unittest.TestCase):
         self.assertTrue(body["result"]["isError"])
         self.assertIn("not allowed", body["result"]["content"][0]["text"])
 
+    def test_write_tools(self):
+        # Called without a tools/list first: the bridge asks by itself.
+        sid = self.session()
+        for i, name in enumerate(("issue_write", "unannotated", "nonexistent")):
+            code, body, _ = self.post(
+                {"jsonrpc": "2.0", "id": 10 + i, "method": "tools/call",
+                 "params": {"name": name,
+                            "arguments": {"owner": "apache", "repo": "spark"}}},
+                sid)
+            self.assertEqual(code, 200)
+            self.assertTrue(body["result"]["isError"], name)
+            self.assertIn("is not read-only",
+                          body["result"]["content"][0]["text"], name)
+
     def test_methods(self):
         sid = self.session()
         code, body, _ = self.post({"jsonrpc": "2.0", "id": 5,
@@ -274,6 +338,81 @@ class Http(unittest.TestCase):
         code, _, _ = self.post([{"jsonrpc": "2.0", "id": 7, "method": "ping"}],
                                sid)
         self.assertEqual(code, 400)
+
+
+# Well-known write tools of github-mcp-server; none may ever be offered.
+WRITE_TOOLS = {
+    "create_issue", "issue_write", "add_issue_comment", "create_pull_request",
+    "merge_pull_request", "update_pull_request", "create_or_update_file",
+    "push_files", "delete_file", "create_branch", "create_repository",
+    "fork_repository", "actions_run_trigger", "pull_request_review_write",
+    "add_comment_to_pending_review", "add_reply_to_pull_request_comment",
+}
+
+
+@unittest.skipUnless(os.environ.get("GITHUB_MCP_SERVER"),
+                     "$GITHUB_MCP_SERVER is not set")
+class RealServer(unittest.TestCase):
+    """The real github-mcp-server: read-only flag and annotations."""
+
+    @staticmethod
+    def list_tools(args, extra_env=None):
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("GITHUB_")}
+        env["GITHUB_PERSONAL_ACCESS_TOKEN"] = FAKE_VALUE
+        env.update(extra_env or {})
+        msgs = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+             "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                        "clientInfo": {"name": "t", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+        ]
+        proc = subprocess.Popen(
+            [os.environ["GITHUB_MCP_SERVER"], "stdio", *args],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, env=env, text=True)
+        try:
+            for m in msgs:
+                proc.stdin.write(json.dumps(m) + "\n")
+            proc.stdin.flush()
+            deadline = time.monotonic() + 30
+            for line in proc.stdout:
+                msg = json.loads(line)
+                if msg.get("id") == 2:
+                    return msg["result"]["tools"]
+                if time.monotonic() > deadline:
+                    break
+            raise AssertionError("no tools/list reply")
+        finally:
+            proc.kill()
+            proc.wait()
+            proc.stdin.close()
+            proc.stdout.close()
+
+    def test_read_only_flag(self):
+        tools = self.list_tools(["--read-only", "--toolsets=all"])
+        self.assertTrue(tools)
+        names = {t["name"] for t in tools}
+        self.assertFalse(names & WRITE_TOOLS, names & WRITE_TOOLS)
+        not_ro = [t["name"] for t in tools if not grm.tool_read_only(t)]
+        self.assertEqual(not_ro, [])
+
+    def test_flag_beats_environment(self):
+        tools = self.list_tools(["--read-only", "--toolsets=all"],
+                                {"GITHUB_READ_ONLY": "false"})
+        self.assertFalse({t["name"] for t in tools} & WRITE_TOOLS)
+
+    def test_annotations_mark_writes(self):
+        # Without the flag the server offers write tools; the bridge's
+        # second guard (readOnlyHint) must recognize every one of them.
+        tools = self.list_tools(["--toolsets=all"])
+        by_name = {t["name"]: t for t in tools}
+        present = WRITE_TOOLS & set(by_name)
+        self.assertTrue(present, "no write tools without --read-only?")
+        for name in present:
+            self.assertFalse(grm.tool_read_only(by_name[name]), name)
+            self.assertFalse(grm.tool_visible(by_name[name]), name)
 
 
 if __name__ == "__main__":

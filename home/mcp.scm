@@ -93,7 +93,11 @@ that keeps the token on the host and limits tool calls to a list of owners.")
              " --owners " (string-join %github-ro-mcp-owners ",")
              " --runtime-dir %t/github-ro-mcp"
              " -- %h/.guix-home/profile/bin/github-mcp-server stdio"
-             " --read-only --lockdown-mode"
+             ;; --read-only is the only write guard; the bridge refuses to
+             ;; start without it.  No --lockdown-mode: it asks GitHub for
+             ;; the permission of each author, which needs push access, so
+             ;; issues and PRs of repositories we cannot push to fail.
+             " --read-only"
              " --toolsets=" (string-join %github-ro-mcp-toolsets ",")))
         ("Environment" . "PATH=%h/.guix-home/profile/bin:/usr/bin:/bin")
         ("RuntimeDirectory" . "github-ro-mcp")
