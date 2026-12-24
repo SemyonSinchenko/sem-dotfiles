@@ -1,14 +1,16 @@
 #!/usr/bin/env bb
 ;; A fake `aws' for tests/aws-session: appends each call to $FAKE_AWS_LOG
-;; and keeps which resources exist as lines of $FAKE_AWS_STATE.  A line
-;; "fail-OPERATION" there makes that operation fail.
+;; (with the AWS_ACCESS_KEY_ID it got) and keeps which resources exist as
+;; lines of $FAKE_AWS_STATE.  A line "fail-OPERATION" there makes that
+;; operation fail.
 (require '[cheshire.core :as json]
          '[clojure.string :as str])
 
 (def args *command-line-args*)
 (def log-file (System/getenv "FAKE_AWS_LOG"))
 (def state-file (System/getenv "FAKE_AWS_STATE"))
-(spit log-file (str (str/join " " args) "\n") :append true)
+(spit log-file (str (str/join " " args) " key=" (System/getenv "AWS_ACCESS_KEY_ID") "\n")
+      :append true)
 
 (defn state []
   (set (when (.exists (java.io.File. state-file))
@@ -27,6 +29,8 @@
     (let [t (second (drop-while #(not= "--instance-types" %) args))]
       (out {"InstanceTypes" [{"ProcessorInfo" {"SupportedArchitectures"
                                                (if (re-find #"g\." t) ["arm64"] ["x86_64"])}}]}))
+    ["configure" "export-credentials"]
+    (out {"Version" 1 "AccessKeyId" "AKIAADMIN" "SecretAccessKey" "admin-secret"})
     ["ssm" "get-parameter"] (out {"Parameter" {"Value" "ami-0fake"}})
     ["ec2" "describe-images"] (out {"Images" [{"RootDeviceName" "/dev/sda1"}]})
     ["ec2" "describe-vpcs"] (out {"Vpcs" [{"VpcId" "vpc-1"}]})

@@ -15,6 +15,7 @@
   #:use-module (gnu packages python)
   #:use-module (gnu packages python-crypto)
   #:use-module ((gnu packages ssh) #:select (openssh))
+  #:use-module ((gnu packages python-web) #:select (awscli-2))
   #:use-module ((sem packages binaries) #:select (babashka-bin)))
 
 (define-public gulie
@@ -115,14 +116,18 @@ values.")
                   (("^#!/usr/bin/env bb")
                    (string-append "#!" #$(this-package-input "babashka-bin")
                                   "/bin/bb")))
-                ;; `aws' stays a PATH lookup: on the host that is the
-                ;; wrapper that hands it the admin key (home/secrets.scm).
-                ;; ssh-keygen comes after whatever PATH has.
+                ;; `aws' on PATH stays a lookup: on the host that is the
+                ;; wrapper that reads the admin key from KeePassXC
+                ;; (home/secrets.scm); the script asks it once per run and
+                ;; makes the calls with the store's aws CLI.  ssh-keygen
+                ;; comes after whatever PATH has.
                 (wrap-program bin
+                  `("SEM_AWS_CLI" =
+                    (,(string-append #$(this-package-input "awscli") "/bin/aws")))
                   `("PATH" ":" suffix
                     (,(string-append #$(this-package-input "openssh")
                                      "/bin"))))))))))
-    (inputs (list bash-minimal babashka-bin openssh))
+    (inputs (list bash-minimal babashka-bin openssh awscli-2))
     (home-page #f)
     (synopsis "Throwaway EC2 instances with keys scoped to one instance")
     (description "@command{sem-aws-session up NAME} creates an EC2 instance,

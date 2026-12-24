@@ -24,10 +24,13 @@
 ;; and running it twice is harmless.  `list' shows the sessions that exist
 ;; in AWS.
 ;;
-;; AWS calls go through the `aws' on PATH: on this machine the wrapper that
-;; hands it the admin key from KeePassXC (secrets/registry.sexp, consumer
-;; aws).  No key is stored by this script; the session's own key exists
-;; only in the JSON file.
+;; Credentials: once per run, `aws configure export-credentials' through the
+;; `aws' on PATH, which on this machine is the wrapper that reads the admin
+;; key from KeePassXC (secrets/registry.sexp, consumer aws): one pair of
+;; KeePassXC lookups instead of one per call.  Every other call runs
+;; $SEM_AWS_CLI (the store's aws CLI, set by the package; `aws' without it)
+;; with that key in its environment.  No key is written anywhere; the
+;; session's own key exists only in the JSON file.
 
 (ns sem-aws-session
   (:require [babashka.fs :as fs]
@@ -135,16 +138,42 @@
 
 (def ^:dynamic *region* nil)
 
+(def ^:dynamic *creds*
+  "AWS_* variables for the calls; filled once per run by `load-credentials'."
+  {})
+
+(defn credentials-env
+  "AWS_* variables from `aws configure export-credentials --format process'."
+  [{:strs [AccessKeyId SecretAccessKey SessionToken]}]
+  (cond-> {"AWS_ACCESS_KEY_ID" AccessKeyId "AWS_SECRET_ACCESS_KEY" SecretAccessKey}
+    SessionToken (assoc "AWS_SESSION_TOKEN" SessionToken)))
+
+(defn load-credentials
+  "Ask the `aws' on PATH (the KeePassXC wrapper) for its credentials, once."
+  []
+  (let [r (p/sh {:extra-env {"AWS_PAGER" ""}}
+                "aws" "configure" "export-credentials" "--format" "process")]
+    (when-not (zero? (:exit r))
+      (throw (ex-info (str "no AWS credentials (KeePassXC locked?): "
+                           (str/trim (str (:err r)))) {})))
+    (let [env (credentials-env (json/parse-string (:out r)))]
+      (when-not (and (seq (get env "AWS_ACCESS_KEY_ID"))
+                     (seq (get env "AWS_SECRET_ACCESS_KEY")))
+        (throw (ex-info "aws configure export-credentials returned no key" {})))
+      env)))
+
+(defn aws-cli [] (or (System/getenv "SEM_AWS_CLI") "aws"))
+
 (defn log [& xs] (binding [*out* *err*] (apply println "sem-aws-session:" xs)))
 
 (defn aws
   "Run `aws ARGS --output json' in *region*; parsed JSON (nil for no output).
   Throws with aws's own message on failure."
   [& args]
-  (let [cmd (concat ["aws"] (map str args)
+  (let [cmd (concat [(aws-cli)] (map str args)
                     (when *region* ["--region" *region*])
                     ["--output" "json"])
-        r (apply p/sh {:extra-env {"AWS_PAGER" ""}} cmd)]
+        r (apply p/sh {:extra-env (merge {"AWS_PAGER" ""} *creds*)} cmd)]
     (when-not (zero? (:exit r))
       (throw (ex-info (str/trim (str (:err r))) {:cmd (vec cmd) :exit (:exit r)})))
     (let [out (str/trim (:out r))]
@@ -364,9 +393,15 @@
       (when (and (#{"up" "down"} cmd) (not (valid-name? session)))
         (throw (ex-info "NAME: lower case letters, digits and -, up to 31 characters" {})))
       (case cmd
-        "up" (binding [*region* (region-of (dissoc opts :name) nil)] (up! session opts))
-        "down" (binding [*region* (region-of opts session)] (down! session opts))
-        "list" (binding [*region* (region-of opts nil)] (list!))
+        "up" (binding [*region* (region-of (dissoc opts :name) nil)
+                       *creds* (load-credentials)]
+               (up! session opts))
+        "down" (binding [*region* (region-of opts session)
+                         *creds* (load-credentials)]
+                 (down! session opts))
+        "list" (binding [*region* (region-of opts nil)
+                         *creds* (load-credentials)]
+                 (list!))
         (do (usage) (System/exit 2))))
     (catch clojure.lang.ExceptionInfo e
       (log (ex-message e))

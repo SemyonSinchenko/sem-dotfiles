@@ -76,8 +76,20 @@
                  "bb" script args)]
     [(:exit r) (:err r)]))
 
-(defn calls [log]
+(defn all-calls [log]
   (if (fs/exists? log) (str/split-lines (slurp (str log))) []))
+
+(defn calls
+  "The AWS calls of a run, without the one credentials lookup."
+  [log]
+  (remove #(str/starts-with? % "configure export-credentials") (all-calls log)))
+
+(deftest credentials
+  (is (= {"AWS_ACCESS_KEY_ID" "A" "AWS_SECRET_ACCESS_KEY" "S"}
+         (s/credentials-env {"Version" 1 "AccessKeyId" "A" "SecretAccessKey" "S"})))
+  (is (= "T" (get (s/credentials-env {"AccessKeyId" "A" "SecretAccessKey" "S"
+                                      "SessionToken" "T"})
+                  "AWS_SESSION_TOKEN"))))
 
 (deftest up-then-down
   (let [dir (fs/create-temp-dir)
@@ -103,7 +115,11 @@
           (is (some #(str/includes? % "--cidr 0.0.0.0/0") c))
           (is (some #(str/includes? % "\"VolumeSize\":40") c))
           (is (some #(str/includes? % "arn:aws:ec2:eu-west-1:123456789012:instance/i-0fake") c))
-          (is (every? #(str/includes? % "--region eu-west-1") c)))))
+          (is (every? #(str/includes? % "--region eu-west-1") c))
+          ;; KeePassXC is asked once; every call carries that key
+          (is (= 1 (count (filter #(str/starts-with? % "configure export-credentials")
+                                  (all-calls log)))))
+          (is (every? #(str/ends-with? % "key=AKIAADMIN") c)))))
     (testing "up refuses a second time"
       (let [[exit _] (run-script dir log state "up" "t1" "--ssh-from" "10.0.0.1/32")]
         (is (= 1 exit))))
