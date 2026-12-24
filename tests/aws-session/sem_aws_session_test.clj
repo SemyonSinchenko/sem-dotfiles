@@ -47,7 +47,8 @@
          (s/parse-args ["x" "--type" "m7g.large" "--disk" "50"])))
   (is (thrown? clojure.lang.ExceptionInfo (s/parse-args ["x" "--bogus" "1"])))
   (is (thrown? clojure.lang.ExceptionInfo (s/parse-args ["x" "--type"])))
-  (is (thrown? clojure.lang.ExceptionInfo (s/parse-args ["x" "y"]))))
+  (is (thrown? clojure.lang.ExceptionInfo (s/parse-args ["x" "y"])))
+  (is (= {:name "x" :running true :disk "5"} (s/parse-args ["x" "--running" "--disk" "5"]))))
 
 (deftest json-file
   (let [text (s/session-json "x" {:key-id "AKIA" :secret "S" :region "eu-west-1"
@@ -119,7 +120,11 @@
           ;; KeePassXC is asked once; every call carries that key
           (is (= 1 (count (filter #(str/starts-with? % "configure export-credentials")
                                   (all-calls log)))))
-          (is (every? #(str/ends-with? % "key=AKIAADMIN") c)))))
+          (is (every? #(str/ends-with? % "key=AKIAADMIN") c))
+          ;; handed over stopped, after the first boot finished
+          (let [idx (fn [x] (first (keep-indexed #(when (str/includes? %2 x) %1) c)))]
+            (is (< (idx "wait instance-status-ok") (idx "stop-instances")
+                   (idx "wait instance-stopped")))))))
     (testing "up refuses a second time"
       (let [[exit _] (run-script dir log state "up" "t1" "--ssh-from" "10.0.0.1/32")]
         (is (= 1 exit))))
@@ -139,6 +144,15 @@
     (testing "down again: nothing left, still fine"
       (let [[exit err] (run-script dir log state "down" "t1")]
         (is (= 0 exit) err)))
+    (fs/delete-tree dir)))
+
+(deftest up-running
+  (let [dir (fs/create-temp-dir)
+        log (fs/path dir "aws.log")
+        state (fs/path dir "aws.state")]
+    (let [[exit err] (run-script dir log state "up" "t3" "--running")]
+      (is (= 0 exit) err)
+      (is (not-any? #(str/includes? % "stop-instances") (calls log))))
     (fs/delete-tree dir)))
 
 (deftest failed-up-cleans-up

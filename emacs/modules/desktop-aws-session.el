@@ -3,7 +3,8 @@
 ;;; Commentary:
 ;; Emacs side of `sem-aws-session' (bin/sem-aws-session in sysconfig):
 ;;
-;; - `my-aws-session-up' (C-c b u) asks for a session name, an instance
+;; - `my-aws-session-up' (C-c b u; C-u C-c b u keeps the instance
+;;   running instead of handing it over stopped) asks for a session name, an instance
 ;;   type and a disk size and runs `sem-aws-session up' in the current
 ;;   project's root.  The script writes .aws-sessions/NAME.json there,
 ;;   which an agent session started in the project can read.
@@ -64,8 +65,10 @@
                                            (string-join args " "))))))
 
 ;;;###autoload
-(defun my-aws-session-up (name type disk)
-  "Create the AWS session NAME (TYPE, DISK GB) for the current project."
+(defun my-aws-session-up (name type disk &optional running)
+  "Create the AWS session NAME (TYPE, DISK GB) for the current project.
+The instance is handed over stopped, for the agent to start when its
+work is ready; with a prefix argument (RUNNING) it is left running."
   (interactive
    (let ((root (my-aws-session--root)))
      (list (read-string "Session name: " (my-aws-session--default-name root))
@@ -73,9 +76,11 @@
                                 my-desktop-aws-session-default-type)
                         nil 'my-aws-session--type-history
                         my-desktop-aws-session-default-type)
-           (read-number "Disk, GB: " my-desktop-aws-session-default-disk))))
-  (my-aws-session--run (my-aws-session--root) "up" name
-                       "--type" type "--disk" (number-to-string disk)))
+           (read-number "Disk, GB: " my-desktop-aws-session-default-disk)
+           current-prefix-arg)))
+  (apply #'my-aws-session--run (my-aws-session--root) "up" name
+         "--type" type "--disk" (number-to-string disk)
+         (and running '("--running"))))
 
 ;;;###autoload
 (defun my-aws-session-down (name)

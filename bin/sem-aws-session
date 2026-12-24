@@ -2,7 +2,7 @@
 ;; sem-aws-session — throwaway EC2 instances for agent sessions.
 ;;
 ;;   sem-aws-session up NAME [--type T] [--disk GB] [--region R] [--ami AMI]
-;;                           [--user U] [--ssh-from CIDR] [--dir DIR]
+;;                           [--user U] [--ssh-from CIDR] [--dir DIR] [--running]
 ;;   sem-aws-session down NAME [--region R] [--dir DIR]
 ;;   sem-aws-session list [--region R]
 ;;
@@ -12,7 +12,10 @@
 ;; source address breaks with a dynamic one), the instance (gp3 root disk,
 ;; deleted with it), an Elastic IP that survives stop/start, and an IAM
 ;; user whose only rights are to start, stop, reboot and describe that one
-;; instance and to read its console output.  Then it
+;; instance and to read its console output.  The instance is handed over
+;; stopped (after its first boot, which installs the SSH key), so it costs
+;; nothing while the agent prepares its work locally; --running leaves it
+;; running.  Then it
 ;; writes DIR/.aws-sessions/NAME.json (mode 0600; DIR is the current
 ;; directory by default): that user's access key, the instance, the SSH
 ;; address and the private key.  An agent that sees the file can use the
@@ -88,7 +91,10 @@
   (str "This file holds credentials for one AWS EC2 instance (session "
        session ") that you are authorized to use. The AWS keys can only start, "
        "stop, reboot and describe this instance and read its console output "
-       "(aws ec2 get-console-output). Connect with SSH: write SSH_PRIVATE_KEY "
+       "(aws ec2 get-console-output). The instance may be stopped when you get "
+       "this file: start it with aws ec2 start-instances --instance-ids "
+       "INSTANCE_ID, then aws ec2 wait instance-running; SSH answers about a "
+       "minute later (same address). Connect with SSH: write SSH_PRIVATE_KEY "
        "to a file with mode 0600 and run ssh -i FILE SSH_USER@SSH_HOST; scp "
        "takes the same key. SSH_USER has sudo. Run long jobs under tmux or "
        "nohup, so a dropped connection does not stop them. When the work is "
@@ -118,17 +124,19 @@
   (str (fs/path dir ".aws-sessions" (str session ".json"))))
 
 (defn parse-args
-  "ARGS after the command: one positional NAME and --key value options."
+  "ARGS after the command: one positional NAME, --flag switches and --key
+  value options."
   [args]
   (loop [args args, opts {}]
     (if-let [[a & more] (seq args)]
       (if (str/starts-with? a "--")
         (let [k (keyword (subs a 2))]
-          (when-not (contains? #{:type :disk :region :ami :user :ssh-from :dir} k)
-            (throw (ex-info (str "unknown option " a) {})))
-          (when-not (seq more)
-            (throw (ex-info (str a " needs a value") {})))
-          (recur (rest more) (assoc opts k (first more))))
+          (cond
+            (= k :running) (recur more (assoc opts k true))
+            (not (contains? #{:type :disk :region :ami :user :ssh-from :dir} k))
+            (throw (ex-info (str "unknown option " a) {}))
+            (not (seq more)) (throw (ex-info (str a " needs a value") {}))
+            :else (recur (rest more) (assoc opts k (first more)))))
         (if (:name opts)
           (throw (ex-info (str "unexpected argument " a) {}))
           (recur more (assoc opts :name a))))
@@ -265,7 +273,7 @@
       [(slurp f) (str/trim (slurp (str f ".pub")))]
       (finally (fs/delete-tree d)))))
 
-(defn up! [session {:keys [type disk ami user ssh-from dir] :as opts}]
+(defn up! [session {:keys [type disk ami user ssh-from dir running] :as opts}]
   (let [type (or type (:type defaults))
         disk (parse-long (str (or disk (:disk defaults))))
         user (or user (:user defaults))
@@ -333,6 +341,14 @@
                    "--policy-name" "start-stop-one-instance"
                    "--policy-document" (json/generate-string (agent-policy arn)))
             k (get (aws "iam" "create-access-key" "--user-name" rname) "AccessKey")]
+        (when-not running
+          ;; The first boot is left to finish (cloud-init installs the SSH
+          ;; key and makes the host keys), then the instance stops until
+          ;; the agent starts it.
+          (log "waiting for the first boot to finish, then stopping" id)
+          (aws "ec2" "wait" "instance-status-ok" "--instance-ids" id)
+          (aws "ec2" "stop-instances" "--instance-ids" id)
+          (aws "ec2" "wait" "instance-stopped" "--instance-ids" id))
         (write-private! out (session-json session
                                           {:key-id (get k "AccessKeyId")
                                            :secret (get k "SecretAccessKey")
@@ -340,8 +356,10 @@
                                            :type type :disk disk
                                            :host (get alloc "PublicIp") :user user
                                            :private-key private-key}))
-        (log "ready:" out)
-        (log "SSH accepts the key a minute after boot; the AWS key works after ~10 s"))
+        (log "ready:" out (if running "(running)" "(stopped)"))
+        (log (if running
+               "SSH accepts the key a minute after boot; the AWS key works after ~10 s"
+               (str "the agent starts it with: aws ec2 start-instances --instance-ids " id))))
       (catch Exception e
         (log "failed:" (ex-message e))
         (log "removing what was created")
@@ -371,7 +389,7 @@
 
 (defn usage []
   (println "usage: sem-aws-session up NAME [--type T] [--disk GB] [--region R] [--ami AMI]")
-  (println "                          [--user U] [--ssh-from CIDR] [--dir DIR]")
+  (println "                          [--user U] [--ssh-from CIDR] [--dir DIR] [--running]")
   (println "       sem-aws-session down NAME [--region R] [--dir DIR]")
   (println "       sem-aws-session list [--region R]"))
 

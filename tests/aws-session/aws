@@ -52,6 +52,7 @@
                            [{"Instances" [{"InstanceId" "i-0fake" "State" {"Name" "running"}
                                            "Tags" [{"Key" "sem-aws-session" "Value" "t1"}]}]}]
                            [])})
+    ["ec2" "stop-instances"] (out {"StoppingInstances" [{"InstanceId" "i-0fake"}]})
     ["ec2" "terminate-instances"] (do (unmark! "instance") (out {}))
     ["ec2" "describe-addresses"]
     (out {"Addresses" (if (has? "eip")

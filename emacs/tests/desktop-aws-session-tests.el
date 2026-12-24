@@ -59,4 +59,13 @@
   (let ((my-desktop-aws-session-command "no-such-sem-aws-session"))
     (should-error (my-aws-session--run "/tmp/" "list") :type 'user-error)))
 
+(ert-deftest my-aws-session-test-up-args ()
+  (let (seen)
+    (cl-letf (((symbol-function 'my-aws-session--run)
+               (lambda (_root &rest args) (setq seen args))))
+      (my-aws-session-up "b1" "t3.micro" 10)
+      (should (equal '("up" "b1" "--type" "t3.micro" "--disk" "10") seen))
+      (my-aws-session-up "b1" "t3.micro" 10 '(4))
+      (should (equal '("up" "b1" "--type" "t3.micro" "--disk" "10" "--running") seen)))))
+
 ;;; desktop-aws-session-tests.el ends here
