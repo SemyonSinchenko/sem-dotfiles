@@ -1,0 +1,73 @@
+#!/usr/bin/env bb
+;; A fake `aws' for tests/aws-session: appends each call to $FAKE_AWS_LOG
+;; and keeps which resources exist as lines of $FAKE_AWS_STATE.  A line
+;; "fail-OPERATION" there makes that operation fail.
+(require '[cheshire.core :as json]
+         '[clojure.string :as str])
+
+(def args *command-line-args*)
+(def log-file (System/getenv "FAKE_AWS_LOG"))
+(def state-file (System/getenv "FAKE_AWS_STATE"))
+(spit log-file (str (str/join " " args) "\n") :append true)
+
+(defn state []
+  (set (when (.exists (java.io.File. state-file))
+         (str/split-lines (slurp state-file)))))
+(defn mark! [k] (spit state-file (str/join "\n" (conj (state) k))))
+(defn unmark! [k] (spit state-file (str/join "\n" (disj (state) k))))
+(defn has? [k] (contains? (state) k))
+(defn out [x] (println (json/generate-string x)))
+(defn fail [msg] (binding [*out* *err*] (println msg)) (System/exit 254))
+
+(let [[svc op] args]
+  (when (has? (str "fail-" op))
+    (fail (str "An error occurred (Fake) when calling " op ": injected")))
+  (case [svc op]
+    ["ec2" "describe-instance-types"]
+    (let [t (second (drop-while #(not= "--instance-types" %) args))]
+      (out {"InstanceTypes" [{"ProcessorInfo" {"SupportedArchitectures"
+                                               (if (re-find #"g\." t) ["arm64"] ["x86_64"])}}]}))
+    ["ssm" "get-parameter"] (out {"Parameter" {"Value" "ami-0fake"}})
+    ["ec2" "describe-images"] (out {"Images" [{"RootDeviceName" "/dev/sda1"}]})
+    ["ec2" "describe-vpcs"] (out {"Vpcs" [{"VpcId" "vpc-1"}]})
+    ["ec2" "create-security-group"] (do (mark! "sg") (out {"GroupId" "sg-1"}))
+    ["ec2" "authorize-security-group-ingress"] (out {"Return" true})
+    ["ec2" "import-key-pair"] (do (mark! "key") (out {"KeyName" "k"}))
+    ["ec2" "run-instances"] (do (mark! "instance") (out {"Instances" [{"InstanceId" "i-0fake"}]}))
+    ["ec2" "wait"] nil
+    ["ec2" "allocate-address"]
+    (do (mark! "eip") (out {"AllocationId" "eipalloc-1" "PublicIp" "203.0.113.7"}))
+    ["ec2" "associate-address"] (out {"AssociationId" "eipassoc-1"})
+    ["sts" "get-caller-identity"] (out {"Account" "123456789012"})
+    ["iam" "create-user"] (do (mark! "user") (out {"User" {}}))
+    ["iam" "put-user-policy"] nil
+    ["iam" "create-access-key"]
+    (out {"AccessKey" {"AccessKeyId" "AKIAFAKE" "SecretAccessKey" "fake-secret"}})
+    ["ec2" "describe-instances"]
+    (out {"Reservations" (if (has? "instance")
+                           [{"Instances" [{"InstanceId" "i-0fake" "State" {"Name" "running"}
+                                           "Tags" [{"Key" "sem-aws-session" "Value" "t1"}]}]}]
+                           [])})
+    ["ec2" "terminate-instances"] (do (unmark! "instance") (out {}))
+    ["ec2" "describe-addresses"]
+    (out {"Addresses" (if (has? "eip")
+                        [{"AllocationId" "eipalloc-1" "PublicIp" "203.0.113.7"
+                          "AssociationId" "eipassoc-1"}]
+                        [])})
+    ["ec2" "disassociate-address"] nil
+    ["ec2" "release-address"] (unmark! "eip")
+    ["ec2" "delete-key-pair"] (do (unmark! "key") (out {"Return" true}))
+    ["ec2" "describe-security-groups"]
+    (out {"SecurityGroups" (if (has? "sg") [{"GroupId" "sg-1"}] [])})
+    ["ec2" "delete-security-group"] (do (unmark! "sg") (out {"Return" true}))
+    ["iam" "get-user"]
+    (if (has? "user")
+      (out {"User" {"UserName" "sem-aws-t1"}})
+      (fail "An error occurred (NoSuchEntity) when calling the GetUser operation: not found"))
+    ["iam" "list-access-keys"] (out {"AccessKeyMetadata" [{"AccessKeyId" "AKIAFAKE"}]})
+    ["iam" "list-user-policies"] (out {"PolicyNames" ["start-stop-one-instance"]})
+    ["iam" "delete-access-key"] nil
+    ["iam" "delete-user-policy"] nil
+    ["iam" "delete-user"] (unmark! "user")
+    ["iam" "list-users"] (out {"Users" []})
+    (fail (str "fake aws: no answer for " (str/join " " args)))))

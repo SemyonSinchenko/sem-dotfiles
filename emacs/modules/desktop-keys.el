@@ -122,6 +122,9 @@ Only populated when the pomodoro module is loaded.")
     (project ("b" . my-project-open)
              ("a" . my-project-add)
              ("s" . project-switch-project))
+    (aws-session ("u" . my-aws-session-up)     ; EC2 instance for agents
+                 ("k" . my-aws-session-down)   ; delete it
+                 ("L" . my-aws-session-list))  ; sessions alive in AWS
     (git ("g" . my-git-status)             ; Magit status of the project
          ("s" . my-git-diff-staged)        ; difftastic: index vs HEAD
          ("u" . my-git-diff-unstaged)      ; difftastic: worktree vs index
@@ -216,6 +219,11 @@ Only populated when the pomodoro module is loaded.")
     ('project
      (dolist (b binds)
        (my-keys--bind my-project-map (car b) (cdr b))))
+    ('aws-session
+     ;; Bound only when desktop-aws-session is loaded.
+     (when (fboundp 'my-aws-session-up)
+       (dolist (b binds)
+         (my-keys--bind my-project-map (car b) (cdr b)))))
     ('git
      (dolist (b binds)
        (my-keys--bind my-git-map (car b) (cdr b))))

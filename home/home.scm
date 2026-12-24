@@ -14,7 +14,7 @@
   #:use-module (sem packages binaries)
   #:use-module (sem packages apps)
   #:use-module ((sem packages docs) #:select (mdbook))
-  #:use-module ((sem packages devtools) #:select (sem-kdbx-check))
+  #:use-module ((sem packages devtools) #:select (sem-kdbx-check sem-aws-session))
   #:use-module (sem packages toolchains)
   #:use-module (sem services toolchains)
   #:use-module (sem services dconf)
@@ -78,7 +78,7 @@
                                   #:name "glibc-en-ru-utf8-locales"))
    ;; own channel (CHANNEL-*)
    (list bash-preexec babashka-bin ripgrep-bin lazygit-bin gitleaks-bin gh-bin duckdb-bin uv-bin
-         hardwood-cli-bin aider sem-kdbx-check
+         hardwood-cli-bin aider sem-kdbx-check sem-aws-session
          hugo-bin ruff-bin cargo-zigbuild-bin mdbook
          ;; Emacs runs these: ty (eglot, Python), markitdown and
          ;; trafilatura (desktop-ai), prettier (apheleia: JSON, YAML),

@@ -58,6 +58,7 @@ configurations**:
 │   ├── desktop-agents.el    # C-c `: sidebar tree of agent-shells by perspective + status
 │   ├── desktop-work.el      # C-c a d w: work items (branch, PR, ACP sessions) in one Org file + dashboard
 │   ├── desktop-podman.el    # C-c p podman helpers (container picker)
+│   ├── desktop-aws-session.el # C-c b u/k/L: sem-aws-session (EC2 instance per agent session)
 │   ├── desktop-dbx.el       # dbx-el Databricks workbench under C-c d
 │   ├── desktop-dbx-favorites.el # favorite jobs dashboard (loads with dbx-jobs)
 │   ├── desktop-edit.el      # JSON/YAML/TOML/Markdown/CSV editing + apheleia

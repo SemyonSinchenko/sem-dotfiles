@@ -142,13 +142,14 @@ repos:
         pass_filenames: false
         files: ^(channels\.scm|agents/(sem-agent-run|github-ro-mcp)|tests/(agent-run|github-ro-mcp)/|home/mcp\.scm|sem/packages/binaries\.scm)
 
-      # bin/sem-audit (babashka): parsers and classification.
+      # The babashka scripts: bin/sem-audit (parsers and classification),
+      # bin/sem-aws-session (up/down against a fake aws).
       - id: audit
-        name: sem-audit (tests)
+        name: sem-audit, sem-aws-session (tests)
         entry: bin/sysconfig-check.sh audit
         language: script
         pass_filenames: false
-        files: ^(channels\.scm|bin/sem-audit|home/audit-allow\.sexp|tests/audit/|sem/packages/binaries\.scm)
+        files: ^(channels\.scm|bin/sem-(audit|aws-session)|home/audit-allow\.sexp|tests/(audit|aws-session)/|sem/packages/binaries\.scm)
 
       # Guile linter over the staged modules; a change to its config, runner
       # or recipe, or to the pin, checks every module.

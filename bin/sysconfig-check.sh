@@ -21,7 +21,8 @@
 #              and the pinned github-mcp-server for read-only)
 #   kdbx       bin/sem-kdbx-check: its tests on a throwaway KDBX, and
 #              its reader over secrets/registry.sexp              ~10 s
-#   audit      bin/sem-audit (babashka): tests/audit           ~2 s
+#   audit      the babashka scripts: bin/sem-audit (tests/audit) and
+#              bin/sem-aws-session (tests/aws-session, a fake aws) ~4 s
 #   gulie      Guile linter (.gulie.sexp, bin/gulie-run) over the
 #              given modules, or all of them           ~1 s + 0.3 s/file
 #   flags      LOUD flags: changes the human must read by eye.
@@ -140,7 +141,8 @@ step_audit() {
   local bb out rc
   bb=$("${G[@]}" build -L "$PWD" -e '(@ (sem packages binaries) babashka-bin)' 2>/dev/null | tail -1)
   [ -x "$bb/bin/bb" ] || { echo "audit: babashka-bin did not build" >&2; return 1; }
-  out=$(PATH="$bb/bin:$PATH" bb tests/audit/sem_audit_test.clj 2>&1); rc=$?
+  out=$(PATH="$bb/bin:$PATH" bb tests/audit/sem_audit_test.clj 2>&1 \
+        && PATH="$bb/bin:$PATH" bb tests/aws-session/sem_aws_session_test.clj 2>&1); rc=$?
   [ "$rc" = 0 ] || printf '%s\n' "$out" | tail -25
   return $rc
 }

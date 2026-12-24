@@ -1322,6 +1322,36 @@ When nil, finished runs keep their agent buffers until
   :group 'my-desktop)
 
 ;; ------------------------------------------------------------------
+;; AWS sessions (desktop-aws-session.el, sem-aws-session)
+
+(defcustom my-desktop-enable-aws-session t
+  "Load desktop-aws-session: throwaway EC2 instances under C-c b u/k/L."
+  :type 'boolean
+  :group 'my-desktop)
+
+(defcustom my-desktop-aws-session-command "sem-aws-session"
+  "The sem-aws-session executable (package sem-aws-session in sysconfig)."
+  :type 'string
+  :group 'my-desktop)
+
+(defcustom my-desktop-aws-session-wrapper-dir "~/.local/lib/sem-secrets/bin"
+  "Directory put first on PATH for sem-aws-session runs.
+It holds the `aws' wrapper that hands the admin key from KeePassXC to
+the aws CLI (sysconfig home/secrets.scm).  Ignored when missing."
+  :type 'directory
+  :group 'my-desktop)
+
+(defcustom my-desktop-aws-session-default-type "c7i.4xlarge"
+  "Instance type offered by `my-aws-session-up'."
+  :type 'string
+  :group 'my-desktop)
+
+(defcustom my-desktop-aws-session-default-disk 300
+  "Root disk size in GB offered by `my-aws-session-up'."
+  :type 'integer
+  :group 'my-desktop)
+
+;; ------------------------------------------------------------------
 ;; Roguelike copilot (NetHack etc.)
 ;; ------------------------------------------------------------------
 

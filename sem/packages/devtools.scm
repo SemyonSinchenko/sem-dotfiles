@@ -1,4 +1,5 @@
-;;; sem/packages/devtools.scm — tools used by the repository checks.
+;;; sem/packages/devtools.scm — tools used by the repository checks, and
+;;; the repository's own scripts in bin/.
 ;;;
 ;;; Commit-pinned packages are updated by reviewing the upstream diff and
 ;;; then editing the commit and hash: their code runs on every commit.
@@ -12,7 +13,9 @@
   #:use-module (gnu packages guile)
   #:use-module (gnu packages bash)
   #:use-module (gnu packages python)
-  #:use-module (gnu packages python-crypto))
+  #:use-module (gnu packages python-crypto)
+  #:use-module ((gnu packages ssh) #:select (openssh))
+  #:use-module ((sem packages binaries) #:select (babashka-bin)))
 
 (define-public gulie
   (let ((commit "8f43730a2b4b87a5694cf406e0fb68b3335a36c8")
@@ -84,4 +87,47 @@ modules, arity mismatches and bad format strings.")
 database with pykeepass; reports missing entries and values whose length or
 sha256 prefix differs from secrets/value-hashes.tsv, without printing
 values.")
+    (license license:gpl3+)))
+
+(define-public sem-aws-session
+  ;; bin/sem-aws-session of this repository: throwaway EC2 instances for
+  ;; agent sessions.  Tests: tests/aws-session/.
+  (package
+    (name "sem-aws-session")
+    (version "0.1")
+    (source (local-file (string-append
+                         (dirname (dirname (dirname
+                                            (search-path %load-path
+                                                         "sem/packages/devtools.scm"))))
+                         "/bin/sem-aws-session")))
+    (build-system copy-build-system)
+    (arguments
+     (list
+      #:install-plan #~'(("sem-aws-session" "bin/"))
+      #:phases
+      #~(modify-phases %standard-phases
+          (add-after 'install 'wrap
+            (lambda _
+              (let ((bin (string-append #$output "/bin/sem-aws-session")))
+                ;; local-file keeps no mode bits
+                (chmod bin #o555)
+                (substitute* bin
+                  (("^#!/usr/bin/env bb")
+                   (string-append "#!" #$(this-package-input "babashka-bin")
+                                  "/bin/bb")))
+                ;; `aws' stays a PATH lookup: on the host that is the
+                ;; wrapper that hands it the admin key (home/secrets.scm).
+                ;; ssh-keygen comes after whatever PATH has.
+                (wrap-program bin
+                  `("PATH" ":" suffix
+                    (,(string-append #$(this-package-input "openssh")
+                                     "/bin"))))))))))
+    (inputs (list bash-minimal babashka-bin openssh))
+    (home-page #f)
+    (synopsis "Throwaway EC2 instances with keys scoped to one instance")
+    (description "@command{sem-aws-session up NAME} creates an EC2 instance,
+its SSH key, security group and Elastic IP, and an IAM user that may only
+start and stop that instance, and writes their credentials to
+@file{.aws-sessions/NAME.json} for an agent session;
+@command{sem-aws-session down NAME} deletes all of it.")
     (license license:gpl3+)))

@@ -223,6 +223,7 @@
              (desktop-work . my-desktop-enable-work)
              (desktop-agents . my-desktop-enable-agents)
              (desktop-podman . my-desktop-enable-podman)
+             (desktop-aws-session . my-desktop-enable-aws-session)
              (desktop-roguelike . my-desktop-enable-roguelike)
              desktop-edit
              (desktop-lexicon . my-desktop-enable-lexicon)

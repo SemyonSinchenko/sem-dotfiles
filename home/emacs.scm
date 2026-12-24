@@ -24,6 +24,7 @@
   #:use-module (sem packages emacs)
   #:use-module (sem packages binaries)
   #:use-module (sem packages apps)
+  #:use-module ((sem packages devtools) #:select (sem-aws-session))
   #:use-module (sem services emacs)
   #:export (%emacs
             %emacs-minimal-packages
@@ -97,7 +98,9 @@
          emacs-markdown-modern emacs-pomm emacs-rainbow-csv
          emacs-reddigg emacs-dbx emacs-org-roam-lbug
          emacs-emureader emacs-dsh-emacs lbug-cli-bin jdtls-bin
-         databricks-cli-bin claude-agent-acp)))
+         databricks-cli-bin claude-agent-acp
+         ;; C-c b u/k/L (desktop-aws-session)
+         sem-aws-session)))
 
 (define* (make-profile name packages server #:optional (arguments '()))
   (emacs-profile

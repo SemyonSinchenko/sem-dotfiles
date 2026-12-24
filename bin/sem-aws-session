@@ -1,0 +1,376 @@
+#!/usr/bin/env bb
+;; sem-aws-session — throwaway EC2 instances for agent sessions.
+;;
+;;   sem-aws-session up NAME [--type T] [--disk GB] [--region R] [--ami AMI]
+;;                           [--user U] [--ssh-from CIDR] [--dir DIR]
+;;   sem-aws-session down NAME [--region R] [--dir DIR]
+;;   sem-aws-session list [--region R]
+;;
+;; `up' creates, in the default VPC of the region (default eu-west-1): an
+;; SSH key pair (generated here), a security group that lets in SSH from
+;; --ssh-from (default: anywhere; the login is by key only, and a fixed
+;; source address breaks with a dynamic one), the instance (gp3 root disk,
+;; deleted with it), an Elastic IP that survives stop/start, and an IAM
+;; user whose only rights are to start, stop, reboot and describe that one
+;; instance and to read its console output.  Then it
+;; writes DIR/.aws-sessions/NAME.json (mode 0600; DIR is the current
+;; directory by default): that user's access key, the instance, the SSH
+;; address and the private key.  An agent that sees the file can use the
+;; instance and nothing else in the account.
+;;
+;; `down' deletes all of it and the file.  It finds the resources by the
+;; tag sem-aws-session=NAME and by their names (sem-aws-NAME), not from
+;; local state, so it also cleans up after a failed `up' or a lost file,
+;; and running it twice is harmless.  `list' shows the sessions that exist
+;; in AWS.
+;;
+;; AWS calls go through the `aws' on PATH: on this machine the wrapper that
+;; hands it the admin key from KeePassXC (secrets/registry.sexp, consumer
+;; aws).  No key is stored by this script; the session's own key exists
+;; only in the JSON file.
+
+(ns sem-aws-session
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
+            [clojure.string :as str]))
+
+(def tag-key "sem-aws-session")
+(def iam-path "/sem-aws-session/")
+(def defaults {:type "c7i.4xlarge" :disk 300 :user "ubuntu"
+               :region "eu-west-1" :ssh-from "0.0.0.0/0"})
+
+;; ------------------------------------------------------------ pure parts
+
+(defn valid-name?
+  "Session names become AWS resource names: lower case, digits, dashes."
+  [s]
+  (boolean (and (string? s) (re-matches #"[a-z0-9][a-z0-9-]{0,30}" s))))
+
+(defn resource-name [session] (str "sem-aws-" session))
+
+(defn ami-parameter
+  "SSM public parameter with the current Ubuntu 24.04 AMI for ARCH."
+  [arch]
+  (str "/aws/service/canonical/ubuntu/server/24.04/stable/current/"
+       arch "/hvm/ebs-gp3/ami-id"))
+
+(defn arch-of
+  "Ubuntu's architecture name for an instance type's supported list."
+  [supported]
+  (if (some #{"x86_64"} supported) "amd64" "arm64"))
+
+(defn tag-spec
+  "--tag-specifications value for one resource type."
+  [resource-type session]
+  (str "ResourceType=" resource-type
+       ",Tags=[{Key=" tag-key ",Value=" session "},"
+       "{Key=Name,Value=" (resource-name session) "}]"))
+
+(defn agent-policy
+  "The IAM user's only rights: start, stop and reboot INSTANCE-ARN and read
+  its console (when SSH does not answer after a reboot); describe calls
+  cannot be limited to one instance in IAM."
+  [instance-arn]
+  {"Version" "2012-10-17"
+   "Statement" [{"Effect" "Allow"
+                 "Action" ["ec2:StartInstances" "ec2:StopInstances"
+                           "ec2:RebootInstances" "ec2:GetConsoleOutput"]
+                 "Resource" instance-arn}
+                {"Effect" "Allow"
+                 "Action" ["ec2:DescribeInstances" "ec2:DescribeInstanceStatus"]
+                 "Resource" "*"}]})
+
+(defn note [session]
+  (str "This file holds credentials for one AWS EC2 instance (session "
+       session ") that you are authorized to use. The AWS keys can only start, "
+       "stop, reboot and describe this instance and read its console output "
+       "(aws ec2 get-console-output). Connect with SSH: write SSH_PRIVATE_KEY "
+       "to a file with mode 0600 and run ssh -i FILE SSH_USER@SSH_HOST; scp "
+       "takes the same key. SSH_USER has sudo. Run long jobs under tmux or "
+       "nohup, so a dropped connection does not stop them. When the work is "
+       "done, or you will not use the instance for a while, stop it "
+       "(aws ec2 stop-instances, or sudo shutdown -h now): the disk and the IP "
+       "address stay, a stopped instance costs only its disk and IP address. "
+       "Do not copy these values anywhere else. "
+       "The human deletes the instance with `sem-aws-session down " session "`."))
+
+(defn session-json
+  "The file an agent reads: ordered as a person would read it."
+  [session {:keys [key-id secret region instance-id type disk host user private-key]}]
+  (json/generate-string
+   (array-map "NOTE" (note session)
+              "AWS_ACCESS_KEY_ID" key-id
+              "AWS_SECRET_ACCESS_KEY" secret
+              "AWS_DEFAULT_REGION" region
+              "INSTANCE_ID" instance-id
+              "INSTANCE_TYPE" type
+              "DISK_GB" disk
+              "SSH_HOST" host
+              "SSH_USER" user
+              "SSH_PRIVATE_KEY" private-key)
+   {:pretty true}))
+
+(defn session-file [dir session]
+  (str (fs/path dir ".aws-sessions" (str session ".json"))))
+
+(defn parse-args
+  "ARGS after the command: one positional NAME and --key value options."
+  [args]
+  (loop [args args, opts {}]
+    (if-let [[a & more] (seq args)]
+      (if (str/starts-with? a "--")
+        (let [k (keyword (subs a 2))]
+          (when-not (contains? #{:type :disk :region :ami :user :ssh-from :dir} k)
+            (throw (ex-info (str "unknown option " a) {})))
+          (when-not (seq more)
+            (throw (ex-info (str a " needs a value") {})))
+          (recur (rest more) (assoc opts k (first more))))
+        (if (:name opts)
+          (throw (ex-info (str "unexpected argument " a) {}))
+          (recur more (assoc opts :name a))))
+      opts)))
+
+;; ------------------------------------------------------------ AWS
+
+(def ^:dynamic *region* nil)
+
+(defn log [& xs] (binding [*out* *err*] (apply println "sem-aws-session:" xs)))
+
+(defn aws
+  "Run `aws ARGS --output json' in *region*; parsed JSON (nil for no output).
+  Throws with aws's own message on failure."
+  [& args]
+  (let [cmd (concat ["aws"] (map str args)
+                    (when *region* ["--region" *region*])
+                    ["--output" "json"])
+        r (apply p/sh {:extra-env {"AWS_PAGER" ""}} cmd)]
+    (when-not (zero? (:exit r))
+      (throw (ex-info (str/trim (str (:err r))) {:cmd (vec cmd) :exit (:exit r)})))
+    (let [out (str/trim (:out r))]
+      (when (seq out) (json/parse-string out)))))
+
+(defn missing?
+  "True when E is AWS saying the thing is not there."
+  [e]
+  (boolean (re-find #"NotFound|NoSuchEntity|does not exist" (str (ex-message e)))))
+
+(defn quietly
+  "Call F; a not-found error from AWS counts as done."
+  [f]
+  (try (f) (catch clojure.lang.ExceptionInfo e (when-not (missing? e) (throw e)))))
+
+(defn tag-filter [session] (str "Name=tag:" tag-key ",Values=" session))
+
+(defn instances
+  "Live instances of SESSION (any session when nil)."
+  [session]
+  (->> (aws "ec2" "describe-instances"
+            "--filters" (if session (tag-filter session) (str "Name=tag-key,Values=" tag-key))
+            "Name=instance-state-name,Values=pending,running,stopping,stopped")
+       (#(get % "Reservations"))
+       (mapcat #(get % "Instances"))))
+
+(defn tag-value [resource k]
+  (some #(when (= k (get % "Key")) (get % "Value")) (get resource "Tags")))
+
+;; ------------------------------------------------------------ down
+
+(defn down! [session {:keys [dir]}]
+  (let [rname (resource-name session)]
+    (when-let [ids (seq (map #(get % "InstanceId") (instances session)))]
+      (log "terminating" (str/join " " ids))
+      (apply aws "ec2" "terminate-instances" "--instance-ids" ids)
+      (apply aws "ec2" "wait" "instance-terminated" "--instance-ids" ids))
+    (doseq [a (get (aws "ec2" "describe-addresses" "--filters" (tag-filter session))
+                   "Addresses")]
+      (log "releasing" (get a "PublicIp"))
+      (when-let [assoc-id (get a "AssociationId")]
+        (quietly #(aws "ec2" "disassociate-address" "--association-id" assoc-id)))
+      (aws "ec2" "release-address" "--allocation-id" (get a "AllocationId")))
+    (quietly #(aws "ec2" "delete-key-pair" "--key-name" rname))
+    (doseq [g (get (aws "ec2" "describe-security-groups" "--filters" (tag-filter session))
+                   "SecurityGroups")]
+      ;; The group stays in use until the instance's network interface is
+      ;; gone, a little after "terminated".
+      (log "deleting security group" (get g "GroupId"))
+      (loop [n 1]
+        (let [r (try (aws "ec2" "delete-security-group" "--group-id" (get g "GroupId")) nil
+                     (catch clojure.lang.ExceptionInfo e e))]
+          (when r
+            (if (and (< n 12) (re-find #"DependencyViolation" (ex-message r)))
+              (do (Thread/sleep 5000) (recur (inc n)))
+              (throw r))))))
+    (when (quietly #(aws "iam" "get-user" "--user-name" rname))
+      (log "deleting IAM user" rname)
+      (doseq [k (get (aws "iam" "list-access-keys" "--user-name" rname) "AccessKeyMetadata")]
+        (aws "iam" "delete-access-key" "--user-name" rname
+             "--access-key-id" (get k "AccessKeyId")))
+      (doseq [pn (get (aws "iam" "list-user-policies" "--user-name" rname) "PolicyNames")]
+        (aws "iam" "delete-user-policy" "--user-name" rname "--policy-name" pn))
+      (aws "iam" "delete-user" "--user-name" rname))
+    (let [f (session-file (or dir ".") session)]
+      (when (fs/exists? f)
+        (fs/delete f)
+        (log "deleted" f)))
+    (log "session" session "is gone")))
+
+;; ------------------------------------------------------------ up
+
+(defn write-private! [file text]
+  (fs/create-dirs (fs/parent file))
+  ;; Nothing in .aws-sessions/ is ever committed.
+  (let [gi (fs/path (fs/parent file) ".gitignore")]
+    (when-not (fs/exists? gi) (spit (str gi) "*\n")))
+  (fs/create-file file {:posix-file-permissions "rw-------"})
+  (spit file text))
+
+(defn keypair!
+  "Generate an ed25519 key; return [private-key public-key]."
+  [comment]
+  (let [d (fs/create-temp-dir)
+        f (str (fs/path d "id"))]
+    (try
+      (p/shell {:out :string :err :string}
+               "ssh-keygen" "-q" "-t" "ed25519" "-N" "" "-C" comment "-f" f)
+      [(slurp f) (str/trim (slurp (str f ".pub")))]
+      (finally (fs/delete-tree d)))))
+
+(defn up! [session {:keys [type disk ami user ssh-from dir] :as opts}]
+  (let [type (or type (:type defaults))
+        disk (parse-long (str (or disk (:disk defaults))))
+        user (or user (:user defaults))
+        dir (or dir ".")
+        out (session-file dir session)
+        rname (resource-name session)]
+    (when-not (and disk (pos? disk))
+      (throw (ex-info "--disk: a positive number of GB" {})))
+    (when (fs/exists? out)
+      (throw (ex-info (str out " exists: the session is up (or run down first)") {})))
+    (when (seq (instances session))
+      (throw (ex-info (str "session " session " already has an instance in " *region*) {})))
+    (try
+      (let [arch (-> (aws "ec2" "describe-instance-types" "--instance-types" type)
+                     (get-in ["InstanceTypes" 0 "ProcessorInfo" "SupportedArchitectures"])
+                     arch-of)
+            ami (or ami (get-in (aws "ssm" "get-parameter" "--name" (ami-parameter arch))
+                                ["Parameter" "Value"]))
+            root (get-in (aws "ec2" "describe-images" "--image-ids" ami)
+                         ["Images" 0 "RootDeviceName"])
+            vpc (get-in (aws "ec2" "describe-vpcs" "--filters" "Name=is-default,Values=true")
+                        ["Vpcs" 0 "VpcId"])
+            _ (when-not vpc (throw (ex-info (str "no default VPC in " *region*) {})))
+            cidr (or ssh-from (:ssh-from defaults))
+            _ (log (str "creating " rname ": " type ", " disk " GB, " ami " (" arch "), "
+                        *region* ", SSH from " cidr))
+            sg (get (aws "ec2" "create-security-group" "--group-name" rname
+                         "--description" (str "SSH to agent session " session)
+                         "--vpc-id" vpc
+                         "--tag-specifications" (tag-spec "security-group" session))
+                    "GroupId")
+            _ (aws "ec2" "authorize-security-group-ingress" "--group-id" sg
+                   "--protocol" "tcp" "--port" "22" "--cidr" cidr)
+            [private-key public-key] (keypair! rname)
+            _ (aws "ec2" "import-key-pair" "--key-name" rname
+                   "--public-key-material" (.encodeToString (java.util.Base64/getEncoder)
+                                                            (.getBytes public-key "UTF-8"))
+                   "--tag-specifications" (tag-spec "key-pair" session))
+            instance (-> (aws "ec2" "run-instances"
+                              "--image-id" ami "--instance-type" type
+                              "--key-name" rname "--security-group-ids" sg
+                              "--block-device-mappings"
+                              (json/generate-string
+                               [{"DeviceName" root
+                                 "Ebs" {"VolumeSize" disk "VolumeType" "gp3"
+                                        "DeleteOnTermination" true}}])
+                              ;; A shutdown from inside stops, never deletes.
+                              "--instance-initiated-shutdown-behavior" "stop"
+                              "--metadata-options" "HttpTokens=required"
+                              "--tag-specifications" (tag-spec "instance" session)
+                              (tag-spec "volume" session))
+                         (get-in ["Instances" 0]))
+            id (get instance "InstanceId")
+            _ (log "waiting for" id)
+            _ (aws "ec2" "wait" "instance-running" "--instance-ids" id)
+            alloc (aws "ec2" "allocate-address" "--domain" "vpc"
+                       "--tag-specifications" (tag-spec "elastic-ip" session))
+            _ (aws "ec2" "associate-address" "--instance-id" id
+                   "--allocation-id" (get alloc "AllocationId"))
+            account (get (aws "sts" "get-caller-identity") "Account")
+            arn (str "arn:aws:ec2:" *region* ":" account ":instance/" id)
+            _ (aws "iam" "create-user" "--user-name" rname "--path" iam-path
+                   "--tags" (str "Key=" tag-key ",Value=" session))
+            _ (aws "iam" "put-user-policy" "--user-name" rname
+                   "--policy-name" "start-stop-one-instance"
+                   "--policy-document" (json/generate-string (agent-policy arn)))
+            k (get (aws "iam" "create-access-key" "--user-name" rname) "AccessKey")]
+        (write-private! out (session-json session
+                                          {:key-id (get k "AccessKeyId")
+                                           :secret (get k "SecretAccessKey")
+                                           :region *region* :instance-id id
+                                           :type type :disk disk
+                                           :host (get alloc "PublicIp") :user user
+                                           :private-key private-key}))
+        (log "ready:" out)
+        (log "SSH accepts the key a minute after boot; the AWS key works after ~10 s"))
+      (catch Exception e
+        (log "failed:" (ex-message e))
+        (log "removing what was created")
+        (try (down! session opts)
+             (catch Exception e2 (log "cleanup failed too:" (ex-message e2)
+                                      "; run: sem-aws-session down" session)))
+        (throw e)))))
+
+;; ------------------------------------------------------------ list
+
+(defn list! []
+  (let [rows (for [i (instances nil)]
+               [(tag-value i tag-key) (get-in i ["State" "Name"]) (get i "InstanceType")
+                (or (get i "PublicIpAddress") "-") (get i "InstanceId")
+                (get i "LaunchTime")])
+        users (map #(get % "UserName")
+                   (get (aws "iam" "list-users" "--path-prefix" iam-path) "Users"))]
+    (println (str "sessions in " *region* ":"))
+    (if (seq rows)
+      (doseq [r rows] (println (str "  " (str/join "  " r))))
+      (println "  none"))
+    ;; IAM is global: users of sessions in other regions show up here too.
+    (when (seq users)
+      (println (str "IAM users (all regions): " (str/join " " users))))))
+
+;; ------------------------------------------------------------ main
+
+(defn usage []
+  (println "usage: sem-aws-session up NAME [--type T] [--disk GB] [--region R] [--ami AMI]")
+  (println "                          [--user U] [--ssh-from CIDR] [--dir DIR]")
+  (println "       sem-aws-session down NAME [--region R] [--dir DIR]")
+  (println "       sem-aws-session list [--region R]"))
+
+(defn region-of [opts session]
+  (or (:region opts)
+      ;; down: the region the session was created in
+      (when session
+        (let [f (session-file (or (:dir opts) ".") session)]
+          (when (fs/exists? f)
+            (get (json/parse-string (slurp f)) "AWS_DEFAULT_REGION"))))
+      ;; not AWS_DEFAULT_REGION: that is the aws CLI's default for the
+      ;; human, sessions have their own
+      (:region defaults)))
+
+(defn -main [& [cmd & args]]
+  (try
+    (let [opts (parse-args args)
+          session (:name opts)]
+      (when (and (#{"up" "down"} cmd) (not (valid-name? session)))
+        (throw (ex-info "NAME: lower case letters, digits and -, up to 31 characters" {})))
+      (case cmd
+        "up" (binding [*region* (region-of (dissoc opts :name) nil)] (up! session opts))
+        "down" (binding [*region* (region-of opts session)] (down! session opts))
+        "list" (binding [*region* (region-of opts nil)] (list!))
+        (do (usage) (System/exit 2))))
+    (catch clojure.lang.ExceptionInfo e
+      (log (ex-message e))
+      (System/exit 1))))
+
+(when (= *file* (System/getProperty "babashka.file"))
+  (apply -main *command-line-args*))
