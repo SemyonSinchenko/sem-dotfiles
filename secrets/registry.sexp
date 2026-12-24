@@ -267,9 +267,12 @@
   :kind gpg
   :vault "Dev/GitHub/gpg"
   :fingerprint "601B77EFDFAEE1712604D66A302AE33B2F4269CB"
-  :registered-at ((github-gpg-key unknown))
-  :consumers (git:commit-signing)
-  :note "user.signingkey points to the encryption subkey 6A8E2E93B67D219B. Kept (the human, 2026-12-22): changing the maintainer key would alarm downstream users. Set in home/secrets.scm; the passphrase is cached in the Secret Service by pinentry-gnome3."
+  :registered-at ((github-gpg-key unknown)
+                  (keyserver "hkps://keyserver.ubuntu.com")
+                  (keyserver "hkps://keys.openpgp.org")
+                  (provider "https://id.apache.org"))
+  :consumers (git:commit-signing app:penguin-mail)
+  :note "user.signingkey points to the encryption subkey 6A8E2E93B67D219B. Kept (the human, 2026-12-22): changing the maintainer key would alarm downstream users. Set in home/secrets.scm; the passphrase is cached in the Secret Service by pinentry-gnome3. Also signs mail from ssinchenko@apache.org: Penguin Mail runs gpg --local-user <sender address>, so the key needs that user ID. Published on the keyservers and as the OpenPGP fingerprint at id.apache.org (people.apache.org/keys)."
   :expires "2029-08-24"
   :rotated "2026-08-25"
   :status live)
@@ -304,6 +307,33 @@
   :consumers (publish:maven:spark-second-string)
   :note "Signs io.github.semyonsinchenko:spark-second-string-* 0.0.1-0.0.2 on Maven Central (checked via .asc 2026-12-21); LONG_ID of the CI secrets backup. The PGP_SECRET of the CI secrets backup holds only the public key: the KeePassXC entry gets the key exported from the local gpg. Whether the GitHub Actions secret holds the secret key is unknown (CI secrets cannot be read back); check at the next release. PGP_PASSPHRASE of that backup is the key's passphrase (checked 2026-12-21)."
   :expires "2029-06-03"
+  :status live)
+
+;;; ---------------------------------------------------------------- mail
+;;; Penguin Mail (home/desktop.scm) keeps each password as its own Secret
+;;; Service item, created in the group root when the account is added:
+;;; attributes service=penguin-mail-imap, username=<account id> (incoming)
+;;; or <account id>/smtp (an outgoing server with its own password).  The
+;;; item's password is then replaced by a KeePassXC reference
+;;; {REF:P@I:<UUID of the :vault entry>}; KeePassXC resolves it when an
+;;; application reads the secret, so the value lives once, in :vault.
+
+(secret mail-startmail
+  :kind file
+  :vault "ASF/ASF-LDAP/START_MAIL_APP_PASSWORD"
+  :registered-at ((provider "https://www.startmail.com"))
+  :consumers (app:penguin-mail browser:startmail)
+  :note "App password of the StartMail mailbox (not the web login): IMAP imap.startmail.com:993, TLS. Penguin Mail reads it through its item (service penguin-mail-imap, username <account id>) holding {REF:P@I:<UUID of this entry>}."
+  :rotated unknown
+  :status live)
+
+(secret asf-ldap
+  :kind file
+  :vault "ASF/ASF-LDAP/LDAP"
+  :registered-at ((provider "https://id.apache.org"))
+  :consumers (app:penguin-mail browser:asf)
+  :note "ASF LDAP account ssinchenko. Outgoing mail of ssinchenko@apache.org: SMTP mail-relay.apache.org:465, TLS, AUTH PLAIN. Penguin Mail reads it through its item (service penguin-mail-imap, username <account id>/smtp) holding {REF:P@I:<UUID of this entry>}."
+  :rotated unknown
   :status live)
 
 ;;; ---------------------------------------------------------------- files

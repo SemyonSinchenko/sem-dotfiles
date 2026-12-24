@@ -86,8 +86,24 @@ Unknown keys are read and ignored, so the schema can grow without code changes.
 * `rclone:<remote>` — remote password in `RCLONE_CONFIG_<REMOTE>_PASS` (via `rclone obscure`);
 * `git:github`, `ssh:<host>`, `ssh:<user>@<host>` — `~/.ssh/config` blocks
   (`@` sets `User`; github.com always gets `User git`);
+* `app:<name>` — a desktop application that keeps its own Secret Service
+  item (see "Application items that point to an entry");
 * `project:…`, `server:…`, `phone:…`, `browser:…` — informational (for
   `sem-secrets-where` and rotation checklists); nothing is generated on the host.
+
+## Application items that point to an entry
+
+Some applications (Penguin Mail) store a password as their own Secret
+Service item, looked up by attributes the application chooses, and cannot
+be told a `Path`. KeePassXC puts such an item in the group root. To keep
+the value in one place, the item's password is replaced in KeePassXC by a
+reference to the registry entry: `{REF:P@I:<UUID>}`, where `<UUID>` is the
+entry's UUID (Edit entry → Properties). KeePassXC resolves references when
+an application reads a secret (`getEntrySecret`, 2.8.0) but refuses to
+*store* one over D-Bus, so the reference is typed in the KeePassXC window.
+A new value then goes only into the `:vault` entry. If the application
+saves a password again (a re-typed password after a failed login), it
+overwrites the reference with a copy; put the reference back.
 
 ## What is generated (home/secrets.scm)
 

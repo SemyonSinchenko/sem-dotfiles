@@ -3,7 +3,8 @@
 ;;; flatpak/overrides/<id>.  LibreWolf, KeePassXC, Nextcloud, OpenComic,
 ;;; Gephi, Vesktop, Mindustry, Krita, digiKam, Dino, GIMP, Inkscape,
 ;;; RawTherapee, LibreOffice and Stellarium come from Guix
-;;; (home/desktop.scm), Warzone 2100 too (home/games.scm).
+;;; (home/desktop.scm), Warzone 2100 too (home/games.scm).  Penguin Mail
+;;; (home/desktop.scm) replaces Evolution.
 
 (define-module (home flatpak)
   #:use-module (gnu services)
@@ -24,7 +25,7 @@
   '("com.google.Chrome" "com.slack.Slack" "us.zoom.Zoom"
     "com.valvesoftware.Steam" "org.telegram.desktop"
     "com.protonvpn.www" "me.proton.Pass"
-    "org.gnome.Evolution" "com.transmissionbt.Transmission"
+    "com.transmissionbt.Transmission"
     "org.videolan.VLC" "com.github.flxzt.rnote" "org.shotcut.Shotcut"
     ;; Packet needs libadwaita >= 1.9 (Guix has 1.8); ProtonVPN needs
     ;; Proton's Python libraries packaged first.

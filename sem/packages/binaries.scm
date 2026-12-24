@@ -33,6 +33,10 @@
   #:use-module (gnu packages pulseaudio)
   #:use-module (gnu packages sdl)
   #:use-module (gnu packages python)
+  #:use-module ((gnu packages gnome)
+                #:select (libadwaita gsettings-desktop-schemas dconf))
+  #:use-module ((gnu packages webkit) #:select (webkitgtk))
+  #:use-module ((gnu packages gnupg) #:select (gnupg))
   #:use-module (guix gexp)
   #:use-module ((guix utils) #:select (substitute-keyword-arguments))
   #:use-module (sem build binary))
@@ -793,6 +797,88 @@ OpenJDK 17 from Guix.")
 OpenRaster, Krita) written in Rust, with its @command{photocraft-cli}
 companion.  The upstream release binaries, patched to run on Guix.")
     (license (list license:expat license:asl2.0))))
+
+;; Penguin Mail: GTK 4 + libadwaita + WebKitGTK 6.0, built upstream on
+;; Ubuntu 26.04 (glibc 2.39).  The pin's gtk 4.22, libadwaita 1.8 and
+;; webkitgtk 2.50 (the 6.0 API) cover what the binary links.
+(define %penguin-mail-libs
+  (list glibc (list gcc "lib") webkitgtk gtk libadwaita pango gdk-pixbuf
+        cairo graphene glib))
+
+(define-public penguin-mail-bin
+  (package
+    (name "penguin-mail-bin")
+    (version "1.1.3")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "c9dev/penguin-mail" version
+                                "penguin-mail-~a-x86_64.tar.gz" #:tag "v~a"))
+       (sha256
+        (base32 "15mnkc4955bhd5q61i5c6ayrcjyhlampb20pf7gdb3ip9q7zhggj"))))
+    (build-system copy-build-system)
+    (arguments
+     (substitute-keyword-arguments
+         (fhs-binary-arguments
+          ;; The ELFs go below a directory named "target": a copy run from
+          ;; there counts as a cargo build, for which the in-app updater
+          ;; (app/src/update/install.rs, method_for) is off.  Otherwise it
+          ;; would download each release and try to unpack it into this
+          ;; read-only store path.  Updates come from `guix refresh -u'.
+          '(("bin" "libexec/penguin-mail/target") ("share" "share"))
+          %penguin-mail-libs
+          #:smoke-test '("libexec/penguin-mail/target/penguin-mail-cli"
+                         "--version"))
+       ((#:phases phases)
+        #~(modify-phases #$phases
+            (add-after 'smoke-test 'wrap
+              (lambda _
+                (let ((target (string-append #$output
+                                             "/libexec/penguin-mail/target"))
+                      (bin (string-append #$output "/bin")))
+                  ;; OpenPGP: the app runs the first `gpg' on PATH, with
+                  ;; the user's ~/.gnupg.  The same GnuPG as git's
+                  ;; gpg.program (home/secrets.scm), whose gpg-agent has
+                  ;; the pinentry configured there.  GSettings: GTK's own
+                  ;; schemas and the desktop's (clock format) through the
+                  ;; dconf backend.
+                  (wrap-program (string-append target "/penguin-mail")
+                    `("PATH" ":" prefix
+                      (,(string-append #$(this-package-input "gnupg") "/bin")))
+                    `("PENGUIN_MAIL_LOCALE_DIR" =
+                      (,(string-append #$output "/share/locale")))
+                    `("XDG_DATA_DIRS" ":" prefix
+                      (,(string-append #$(this-package-input "gtk") "/share")
+                       ,(string-append
+                         #$(this-package-input "gsettings-desktop-schemas")
+                         "/share")))
+                    `("GIO_EXTRA_MODULES" ":" prefix
+                      (,(string-append #$(this-package-input "dconf")
+                                       "/lib/gio/modules"))))
+                  (mkdir-p bin)
+                  (for-each (lambda (name)
+                              (symlink (string-append target "/" name)
+                                       (string-append bin "/" name)))
+                            '("penguin-mail" "penguin-mail-cli"))
+                  ;; The entry starts `penguin-mail' from PATH; name the
+                  ;; store file, as the other desktop entries here do.
+                  (substitute* (string-append
+                                #$output "/share/applications/"
+                                "io.github.c9dev.PenguinMail.desktop")
+                    (("^Exec=penguin-mail")
+                     (string-append "Exec=" bin "/penguin-mail"))))))))))
+    (native-inputs (list patchelf))
+    (inputs (append %penguin-mail-libs
+                    (list gsettings-desktop-schemas dconf gnupg bash-minimal)))
+    (properties '((upstream-name . "penguin-mail")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://github.com/c9dev/penguin-mail")
+    (synopsis "Penguin Mail mail and calendar client (prebuilt release)")
+    (description "Penguin Mail, a GTK 4 mail and calendar client written in
+Rust (IMAP, SMTP, JMAP, Gmail, Microsoft 365; OpenPGP through GnuPG), with
+its @command{penguin-mail-cli} companion.  The upstream release tarball,
+relinked against store libraries; its in-app updater stays off.")
+    (license license:gpl3+)))
 
 (define %vesktop-libs
   ;; glibc first (patchelf-phase); nss's libraries live in lib/nss.
