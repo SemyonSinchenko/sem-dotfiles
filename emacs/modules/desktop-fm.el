@@ -101,6 +101,7 @@ Video files (see `my-desktop-video-extensions') go to
     :ensure t
     :after dired
     :config
+    (setq dirvish-attributes my-desktop-dirvish-attributes)
     (dirvish-override-dired-mode 1)))
 
 (use-package dired-rsync

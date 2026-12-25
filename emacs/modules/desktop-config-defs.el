@@ -534,6 +534,19 @@ handle, password = an app password."
   :type 'boolean
   :group 'my-desktop)
 
+(defcustom my-desktop-enable-fm-commander t
+  "Load desktop-fm-commander: C-x d opens two Dired panes with a key bar.
+Dired buffers opened any other way keep the stock Dired keys."
+  :type 'boolean
+  :group 'my-desktop)
+
+(defcustom my-desktop-dirvish-attributes '(file-time file-size)
+  "Columns of dirvish file lines (`dirvish-attributes').
+`file-time' is the modification time, `file-size' the size (or the
+entry count of a directory); dirvish lists the other attributes."
+  :type '(repeat symbol)
+  :group 'my-desktop)
+
 (defcustom my-desktop-dired-hide-dotfiles t
   "Hide dotfiles in Dired buffers by default.
 Toggle visibility in a Dired buffer with M-x `my-dired-toggle-hidden'."

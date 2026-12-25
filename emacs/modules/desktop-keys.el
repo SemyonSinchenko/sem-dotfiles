@@ -119,6 +119,7 @@ Only populated when the pomodoro module is loaded.")
     (agents ("C-c `" . my-agents-toggle)  ; agent-shells by workspace
             ("C-c ~" . my-sidebar-toggle)) ; the file tree moves here
     (dired ("RET" . my-dired-find-file)) ; videos play in the external player
+    (fm-commander ("C-x d" . my-fm-commander)) ; two Dired panes + key bar
     (project ("b" . my-project-open)
              ("a" . my-project-add)
              ("s" . project-switch-project))
@@ -212,6 +213,12 @@ Only populated when the pomodoro module is loaded.")
      (with-eval-after-load 'dired
        (dolist (b binds)
          (my-keys--bind dired-mode-map (car b) (cdr b)))))
+    ('fm-commander
+     ;; Bound only when desktop-fm-commander is loaded; otherwise
+     ;; C-x d stays plain `dired'.
+     (when (fboundp 'my-fm-commander)
+       (dolist (b binds)
+         (my-keys--bind global-map (car b) (cdr b)))))
     ('ghostel
      (with-eval-after-load 'ghostel
        (dolist (b binds)

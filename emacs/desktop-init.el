@@ -202,6 +202,7 @@
              desktop-home
              (desktop-term . my-desktop-enable-ghostel)
              desktop-fm
+             (desktop-fm-commander . my-desktop-enable-fm-commander)
              desktop-project
              desktop-org
              (desktop-pomodoro . my-desktop-enable-pomodoro)
