@@ -80,10 +80,12 @@
    (list bash-preexec babashka-bin ripgrep-bin lazygit-bin gitleaks-bin gh-bin duckdb-bin uv-bin
          hardwood-cli-bin aider sem-kdbx-check sem-aws-session
          hugo-bin ruff-bin cargo-zigbuild-bin mdbook
-         ;; Emacs runs these: ty (eglot, Python), markitdown and
-         ;; trafilatura (desktop-ai), prettier (apheleia: JSON, YAML),
-         ;; ocr (open-code-review, C-c g r; also in the shell)
-         ty-bin markitdown trafilatura prettier open-code-review-bin
+         ;; Emacs runs these: pyrefly and ty (eglot, Python; picked by
+         ;; my-python-lsp-server), markitdown and trafilatura
+         ;; (desktop-ai), prettier (apheleia: JSON, YAML), ocr
+         ;; (open-code-review, C-c g r; also in the shell)
+         pyrefly-bin ty-bin markitdown trafilatura prettier
+         open-code-review-bin
          ;; orgnote-cli: OrgNote sync of the Emacs Desktop
          orgnote-cli
          ;; openspec: spec-driven changes (openspec/ in projects)
@@ -94,9 +96,8 @@
          ;; databricks (Go CLI) for work in the shell; the Emacs profile
          ;; carries the same package for dbx-el
          databricks-cli-bin
-         ;; Emacs IDE: eask (Elisp packages), basedpyright (eglot,
-         ;; Python), lexicon-cli (lexicon-org)
-         eask basedpyright lexicon-cli
+         ;; Emacs IDE: eask (Elisp packages), lexicon-cli (lexicon-org)
+         eask lexicon-cli
          ;; sbt (with the sbtn native client); Java from use-java
          sbt-bin
          ;; llama-cli, llama-server, ... for the models of home/models.sexp

@@ -42,12 +42,41 @@ Eglot и Apheleia использовали локальные ruff/mypy/etc."
   :bind
   (:map python-mode-map ("C-c C-p" . nil)) ;; Отключаем run-python, если мешает
   :config
-  (add-hook 'python-mode-hook #'apheleia-mode)
-  
-  ;; Настройка сервера для Eglot
-  (with-eval-after-load 'eglot
-    (add-to-list 'eglot-server-programs
-                 `((python-ts-mode python-mode) . ("ty" "server")))))
+  (add-hook 'python-mode-hook #'apheleia-mode))
+
+;; Python language server.  Registered here, not in the `python-mode'
+;; :config above: that package (MELPA python-mode.el) never loads when
+;; treesit-auto opens .py files in the built-in `python-ts-mode', and
+;; eglot then falls back to its own list of servers.
+(defcustom my-python-lsp-server 'pyrefly
+  "Language server eglot runs for Python buffers.
+`pyrefly' runs \"pyrefly lsp\" (sysconfig: pyrefly-bin) and `ty' runs
+\"ty server\" (ty-bin).  Restart the server (\\[eglot-reconnect]) after
+a change."
+  :type '(choice (const :tag "pyrefly" pyrefly) (const :tag "ty" ty))
+  :group 'eglot)
+
+(defcustom my-python-pyrefly-mode "default"
+  "pyrefly preset for projects without pyrefly.toml or [tool.pyrefly].
+Pyrefly's own fallback, \"basic\", reports little beyond syntax errors and
+missing imports; \"default\" gives the full set of checks, and
+\"strict\" adds more (e.g. implicit Any).  A project config wins."
+  :type '(choice (const "basic") (const "default") (const "strict")
+                 (const "all"))
+  :group 'eglot)
+
+(defun my-python-lsp-contact (_interactive)
+  "Eglot contact for Python, from `my-python-lsp-server'."
+  (pcase my-python-lsp-server
+    ('ty '("ty" "server"))
+    (_ `("pyrefly" "lsp"
+         :initializationOptions
+         (:pyrefly (:typeCheckingMode ,my-python-pyrefly-mode))))))
+
+(with-eval-after-load 'eglot
+  (setf (alist-get '(python-mode python-ts-mode python-base-mode)
+                   eglot-server-programs nil nil #'equal)
+        #'my-python-lsp-contact))
 
 ;; --- Java (JDTLS) ---
 

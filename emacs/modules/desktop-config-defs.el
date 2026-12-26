@@ -305,10 +305,17 @@ open per-machine startup content."
 
 (defcustom my-desktop-magit-inline-diff nil
   "Whether Magit's commit popup starts with `--verbose'.
-When nil, the staged diff is not appended to COMMIT_EDITMSG.  The
-commit-time diff buffer still shows it, unless it is larger than
-`my-desktop-magit-max-diff-size'.  Toggle `-v' in the commit popup
-to get an inline diff for one commit."
+When nil, the staged diff is not appended to COMMIT_EDITMSG.  Toggle
+`-v' in the commit popup to get an inline diff for one commit."
+  :type 'boolean
+  :group 'my-desktop)
+
+(defcustom my-desktop-magit-commit-show-diff nil
+  "Whether Magit shows the staged diff in a buffer when committing.
+Copied into `magit-commit-show-diff'.  With hundreds of staged files
+that buffer takes many seconds to build, so it is off by default;
+`C-c C-d' in the message buffer shows it on demand.  When t, a diff
+larger than `my-desktop-magit-max-diff-size' is still not shown."
   :type 'boolean
   :group 'my-desktop)
 
@@ -793,6 +800,14 @@ by `my-sync-backsync'.  The remote stays ground truth for everything
 else; these are the user-facing exceptions.  On a server-side change
 the push is rejected and a conflict-resolution session opens."
   :type '(repeat string)
+  :group 'my-desktop)
+
+(defcustom my-desktop-sync-secret-ttl 300
+  "Seconds the rclone keys stay in Emacs after one KeePassXC lookup.
+A back-sync runs rclone several times; with the sem-secrets rclone
+wrapper they share one lookup (see desktop-sync.el).  0 asks on every
+rclone run."
+  :type 'integer
   :group 'my-desktop)
 
 (defcustom my-desktop-backsync-auto-merge t

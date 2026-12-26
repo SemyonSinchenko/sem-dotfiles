@@ -136,5 +136,65 @@
     (should (equal (my-sync-test--read my-desktop-org-dir "a.org")
                    "* local\n"))))
 
+;; rclone keys: one wrapper call, reused by every rclone of the run.
+
+(defun my-sync-test--fake-rclone (dir)
+  "Write a fake rclone wrapper into DIR; it logs its calls to DIR/log."
+  (let ((bin (expand-file-name "rclone" dir)))
+    (with-temp-file bin
+      (insert "#!/bin/sh\n"
+              "log=\"$(dirname \"$0\")/log\"\n"
+              "if [ \"$1\" = --sem-secrets-env ]; then\n"
+              "  echo env >> \"$log\"\n"
+              "  printf 'RCLONE_CONFIG_X_PASS=fakepw\\000SEM_SECRETS_FROM=rclone\\000'\n"
+              "  exit 0\nfi\n"
+              "echo \"$1 pass=$RCLONE_CONFIG_X_PASS from=$SEM_SECRETS_FROM\" >> \"$log\"\n"))
+    (set-file-modes bin #o755)
+    (expand-file-name "log" dir)))
+
+(defun my-sync-test--wait (pred)
+  (let ((n 0))
+    (while (and (not (funcall pred)) (< (cl-incf n) 100))
+      (accept-process-output nil 0.05))))
+
+(ert-deftest my-sync-test-rclone-env-once ()
+  (let* ((dir (make-temp-file "fake-rclone" t))
+         (log (my-sync-test--fake-rclone dir))
+         (exec-path (cons dir exec-path))
+         (my-desktop-sync-secret-ttl 300)
+         (done 0))
+    (unwind-protect
+        (progn
+          (my-sync--rclone-env-forget)
+          (dotimes (_ 2)
+            (my-sync--with-rclone-env
+             (lambda ()
+               (set-process-sentinel
+                (my-sync--start-rclone "t" nil "lsjson")
+                (lambda (p _e)
+                  (when (memq (process-status p) '(exit))
+                    (cl-incf done)))))))
+          (my-sync-test--wait (lambda () (= done 2)))
+          (should (= done 2))
+          (should (equal '("env"
+                           "lsjson pass=fakepw from=rclone"
+                           "lsjson pass=fakepw from=rclone")
+                         (split-string (my-sync-test--read dir "log")
+                                       "\n" t)))
+          (should (member "RCLONE_CONFIG_X_PASS=fakepw" my-sync--rclone-env))
+          (my-sync--rclone-env-forget)
+          (should-not my-sync--rclone-env))
+      (my-sync--rclone-env-forget)
+      (delete-directory dir t))))
+
+(ert-deftest my-sync-test-rclone-env-plain-rclone ()
+  "A plain rclone (no wrapper) caches nothing; the run still goes on."
+  (should-not (my-sync--parse-rclone-env "Error: unknown flag\n"))
+  (let ((exec-path nil) (ran nil) (my-desktop-sync-secret-ttl 300))
+    (my-sync--rclone-env-forget)
+    (my-sync--with-rclone-env (lambda () (setq ran t)))
+    (should ran)
+    (should-not my-sync--rclone-env)))
+
 (provide 'desktop-sync-tests)
 ;;; desktop-sync-tests.el ends here

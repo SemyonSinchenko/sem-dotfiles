@@ -42,6 +42,98 @@
 (declare-function my-desktop--warn "desktop-init.el"
                   "Print a non-fatal warning." (format &rest args))
 
+;;;; rclone keys, asked once per run
+
+;; The rclone wrapper (sem-secrets) asks KeePassXC for the remote
+;; password on every rclone run, and a back-sync runs rclone several
+;; times (lsjson, copy, copyto, verify).  `rclone --sem-secrets-env'
+;; hands the wrapper's keys to us once; they stay in this variable for
+;; `my-desktop-sync-secret-ttl' seconds and go to every rclone started
+;; here, and the wrapper then skips its lookup.  Without the wrapper
+;; (plain rclone) the call fails and nothing is cached.
+
+(defvar my-sync--rclone-env nil
+  "Cached VAR=value items from `rclone --sem-secrets-env', or nil.")
+
+(defvar my-sync--rclone-env-timer nil
+  "Timer that forgets `my-sync--rclone-env'.")
+
+(defun my-sync--rclone-env-forget ()
+  "Drop the cached rclone keys."
+  (when (timerp my-sync--rclone-env-timer)
+    (cancel-timer my-sync--rclone-env-timer))
+  (setq my-sync--rclone-env nil
+        my-sync--rclone-env-timer nil))
+
+(defun my-sync--parse-rclone-env (output)
+  "VAR=value items of the wrapper's OUTPUT, or nil if it is not the wrapper."
+  (let ((items (split-string output "\0" t)))
+    (when (member "SEM_SECRETS_FROM=rclone" items)
+      items)))
+
+(defvar my-sync--rclone-env-waiting nil
+  "Callbacks waiting for the running `rclone --sem-secrets-env'.")
+
+(defun my-sync--rclone-env-done ()
+  "Run and clear the callbacks waiting for the rclone keys."
+  (let ((callbacks (reverse my-sync--rclone-env-waiting)))
+    (setq my-sync--rclone-env-waiting nil)
+    (mapc #'funcall callbacks)))
+
+(defun my-sync--with-rclone-env (callback)
+  "Call CALLBACK (no arguments) once the rclone keys are cached.
+Asks the wrapper only when nothing is cached and the TTL is positive;
+callers arriving while it runs wait for the same answer.  On any
+failure CALLBACK still runs, and each rclone asks on its own."
+  (cond
+   ((or my-sync--rclone-env
+        (not (> my-desktop-sync-secret-ttl 0)))
+    (funcall callback))
+   (my-sync--rclone-env-waiting
+    (push callback my-sync--rclone-env-waiting))
+   (t
+    (push callback my-sync--rclone-env-waiting)
+    (let ((out (generate-new-buffer " *sync:rclone-env*"))
+          (err (generate-new-buffer " *sync:rclone-env-err*")))
+      (condition-case nil
+          (my-sync--rclone-env-process out err)
+        (file-error
+         (kill-buffer out)
+         (kill-buffer err)
+         (my-sync--rclone-env-done)))))))
+
+(defun my-sync--rclone-env-process (out err)
+  "Start `rclone --sem-secrets-env' into buffers OUT and ERR.
+Its sentinel caches the keys and runs the waiting callbacks."
+  (make-process
+   :name "rclone-env" :buffer out :stderr err
+   :command '("rclone" "--sem-secrets-env")
+   :coding 'utf-8 :connection-type 'pipe :noquery t
+   :sentinel
+   (lambda (proc _event)
+     (when (memq (process-status proc) '(exit signal))
+       (let ((items (and (eq (process-status proc) 'exit)
+                         (zerop (process-exit-status proc))
+                         (with-current-buffer out
+                           (my-sync--parse-rclone-env
+                            (buffer-substring-no-properties
+                             (point-min) (point-max)))))))
+         (kill-buffer out)
+         (when (buffer-live-p err) (kill-buffer err))
+         (when items
+           (my-sync--rclone-env-forget)
+           (setq my-sync--rclone-env items
+                 my-sync--rclone-env-timer
+                 (run-at-time my-desktop-sync-secret-ttl nil
+                              #'my-sync--rclone-env-forget)))
+         (my-sync--rclone-env-done))))))
+
+(defun my-sync--start-rclone (name buffer &rest args)
+  "`start-process' of rclone with ARGS, passing the cached keys."
+  (let ((process-environment (append my-sync--rclone-env
+                                     process-environment)))
+    (apply #'start-process name buffer "rclone" args)))
+
 ;;;; Jobs
 
 (defun my-sync--jobs ()
@@ -70,8 +162,8 @@
     (message "[desktop] rclone %s %s..." (if dry-run "(dry-run)" name)
              (car (last args 2)))
     (set-process-sentinel
-     (apply #'start-process (format "rclone-%s" name) buffer
-            "rclone" args)
+     (apply #'my-sync--start-rclone (format "rclone-%s" name) buffer
+            args)
      (lambda (proc _event)
        (let ((status (process-status proc)))
          (message "[desktop] rclone %s: %s"
@@ -315,8 +407,8 @@ CALLBACK receives an alist (FILE . STATE-PLIST), or nil on failure."
          (buf (get-buffer-create " *sync:lsjson*")))
     (with-current-buffer buf (erase-buffer))
     (set-process-sentinel
-     (apply #'start-process "rclone-backsync-lsjson" buf "rclone"
-            (list "lsjson" remote "--files-only" "--hash"))
+     (my-sync--start-rclone "rclone-backsync-lsjson" buf
+                            "lsjson" remote "--files-only" "--hash")
      (lambda (proc _event)
        (when (memq (process-status proc) '(exit signal))
          (if (and (eq (process-status proc) 'exit)
@@ -402,9 +494,9 @@ CALLBACK receives the temp dir, or nil on failure."
     (with-temp-file listfile
       (insert (string-join files "\n")))
     (set-process-sentinel
-     (start-process "rclone-backsync-copy" nil "rclone"
-                    "copy" remote tmpdir
-                    "--files-from" listfile)
+     (my-sync--start-rclone "rclone-backsync-copy" nil
+                            "copy" remote tmpdir
+                            "--files-from" listfile)
      (lambda (proc _event)
        (when (memq (process-status proc) '(exit signal))
          (if (and (eq (process-status proc) 'exit)
@@ -424,10 +516,10 @@ caller is responsible for the gate / CAS check."
         (progn (my-desktop--warn "backsync: %s disappeared, not pushed" file)
                (funcall on-fail))
       (set-process-sentinel
-       (start-process "rclone-backsync-push" nil "rclone"
-                      "copyto" local
-                      (my-sync--remote-path remote file)
-                      "--ignore-times")
+       (my-sync--start-rclone "rclone-backsync-push" nil
+                              "copyto" local
+                              (my-sync--remote-path remote file)
+                              "--ignore-times")
        (lambda (proc _event)
          (when (memq (process-status proc) '(exit signal))
            (if (and (eq (process-status proc) 'exit)
@@ -619,21 +711,23 @@ DRY-RUN, only report the decisions."
        (string-join (nreverse missing) ", "))))
   ;; lsjson first, then the copies: a server change in between makes
   ;; the CAS token older than the content, so a later CAS fails safe.
-  (my-sync--fetch-state
-   (lambda (states)
-     (if (not states)
-         (my-desktop--warn "backsync: could not fetch server state")
-       (my-sync--fetch-copies
-        (cl-loop for (file . st) in states
-                 when (plist-get st :exists) collect file)
-        (lambda (tmpdir)
-          (if (not tmpdir)
-              (my-desktop--warn "backsync: could not fetch server copies")
-            (condition-case err
-                (my-sync--tp-plan states tmpdir dry-run)
-              (error
-               (ignore-errors (delete-directory tmpdir t))
-               (signal (car err) (cdr err)))))))))))
+  (my-sync--with-rclone-env
+   (lambda ()
+     (my-sync--fetch-state
+      (lambda (states)
+        (if (not states)
+            (my-desktop--warn "backsync: could not fetch server state")
+          (my-sync--fetch-copies
+           (cl-loop for (file . st) in states
+                    when (plist-get st :exists) collect file)
+           (lambda (tmpdir)
+             (if (not tmpdir)
+                 (my-desktop--warn "backsync: could not fetch server copies")
+               (condition-case err
+                   (my-sync--tp-plan states tmpdir dry-run)
+                 (error
+                  (ignore-errors (delete-directory tmpdir t))
+                  (signal (car err) (cdr err)))))))))))))
 
 (defun my-sync-backsync-dry-run ()
   "Report what `my-sync-backsync' would do, without any writes."
@@ -926,6 +1020,11 @@ this, `my-sync-backsync' trusts the server state as of now."
   (interactive)
   (unless (my-desktop--require-bin "rclone" "back-sync")
     (user-error "rclone not found"))
+  (my-sync--with-rclone-env
+   (lambda () (my-sync--backsync-init-run))))
+
+(defun my-sync--backsync-init-run ()
+  "Body of `my-sync-backsync-init', once the rclone keys are cached."
   (my-sync--fetch-state
    (lambda (states)
      (if (not states)

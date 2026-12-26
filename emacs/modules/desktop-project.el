@@ -34,6 +34,30 @@
   :defer t
   :commands (magit-status-setup-buffer magit-toplevel))
 
+;;; Speed
+
+;; Settings from the Performance section of the Magit manual.  Diffs
+;; with hundreds of files spend most of their time painting
+;; whitespace; `magit-diff-refine-hunk' and
+;; `magit-diff-highlight-indentation' are already nil by default.
+(defvar magit-diff-highlight-trailing)
+(defvar magit-diff-paint-whitespace)
+(defvar magit-revision-insert-related-refs)
+(defvar auto-revert-buffer-list-filter)
+(declare-function magit-auto-revert-repository-buffer-p "magit-autorevert"
+                  (buffer &optional fallback))
+
+(with-eval-after-load 'magit-diff
+  (setq magit-diff-highlight-trailing nil
+        magit-diff-paint-whitespace nil
+        magit-revision-insert-related-refs nil))
+
+;; After a git command, revert only buffers of the current repository
+;; instead of checking every file buffer of the session.
+(with-eval-after-load 'magit-autorevert
+  (setq auto-revert-buffer-list-filter
+        #'magit-auto-revert-repository-buffer-p))
+
 ;;; Commit safety
 
 (defvar git-commit-mode)
@@ -83,7 +107,8 @@ fontification, and leaves the message above the cut line intact."
 (defun my-desktop-magit--commit-diff-around (orig)
   "Skip the automatic commit diff buffer for a huge staged diff.
 ORIG is `magit-commit-diff'."
-  (if (and (bound-and-true-p git-commit-mode)
+  (if (and magit-commit-show-diff
+           (bound-and-true-p git-commit-mode)
            (my-desktop-magit--large-diff-p))
       (let ((magit-commit-show-diff nil))
         (message (concat "Staged diff is large; automatic diff"
@@ -96,6 +121,7 @@ ORIG is `magit-commit-diff'."
             #'my-desktop-magit--trim-large-inline-diff))
 
 (with-eval-after-load 'magit-commit
+  (setq magit-commit-show-diff my-desktop-magit-commit-show-diff)
   (unless my-desktop-magit-inline-diff
     (setf (alist-get 'magit-commit transient-values) nil))
   (advice-add 'magit-commit-diff :around

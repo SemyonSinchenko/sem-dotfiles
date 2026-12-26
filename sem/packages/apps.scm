@@ -185,37 +185,6 @@ tree is laid out from package-lock.json, and every tarball is verified
 against the integrity value in the lockfile.")
     (license license:gpl3+)))
 
-(define-public basedpyright
-  ;; Python type checker and language server for Emacs (eglot).  The npm
-  ;; package runs on node from Guix; the PyPI wheel would bundle its own
-  ;; node binary.  The lockfile also lists fsevents (macOS only), which
-  ;; npm-lock-sources drops.
-  (package
-    (name "basedpyright")
-    (version "1.40.2")
-    (source #f)
-    (build-system trivial-build-system)
-    (arguments
-     (list #:builder
-           (npm-app-builder
-            (npm-lock-sources (string-append %lock-root
-                                             "/basedpyright/package-lock.json"))
-            "basedpyright"
-            ;; pyright and pyright-langserver: the names other tools
-            ;; look for (as the PyPI basedpyright package installs them).
-            '(("basedpyright" . "index.js")
-              ("basedpyright-langserver" . "langserver.index.js")
-              ("pyright" . "index.js")
-              ("pyright-langserver" . "langserver.index.js")))))
-    (inputs (list node-lts))
-    (home-page "https://docs.basedpyright.com")
-    (synopsis "Python type checker and language server (fork of pyright)")
-    (description "basedpyright is a fork of pyright with extra checks and
-Pylance features for language servers other than VS Code.  The npm tree is
-laid out from package-lock.json, and every tarball is verified against the
-integrity value in the lockfile.")
-    (license license:expat)))
-
 ;;; ----------------------------------------------------------------- jvm
 
 (define-public metals-v2

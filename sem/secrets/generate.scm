@@ -75,6 +75,16 @@
        secrets)
       '()))
 
+;; Consumers whose wrapper can hand its keys to the caller for reuse: a
+;; caller that runs the command many times in a row (Emacs back-sync:
+;; rclone lsjson, copy, copyto...) asks KeePassXC once instead of once
+;; per run.  `NAME --sem-secrets-env' prints the keys as NUL-terminated
+;; VAR=value items, ending with SEM_SECRETS_FROM=NAME, and exits.  When
+;; those items come back in the environment (SEM_SECRETS_FROM=NAME), the
+;; wrapper skips its lookups.  Keys inherited any other way are still
+;; replaced by fresh lookups.
+(define %env-export-consumers '(rclone))
+
 (define (shell-quote str)
   (string-append "'" (string-join (string-split str #\') "'\\''") "'"))
 
@@ -86,6 +96,10 @@ consumer's keys, then exec of the real COMMAND.  PRELUDE is lines placed
 right after the header."
   (let* ((exports (env-exports-for-consumer secrets consumer))
          (rclone  (rclone-exports secrets consumer))
+         (share?  (and (memq consumer %env-export-consumers)
+                       (or (pair? exports) (pair? rclone))))
+         (name    (shell-quote (symbol->string consumer)))
+         (vars    (append (map car exports) (map car rclone)))
          ;; All env secrets in the registry (live and dead) except our own:
          ;; they are not inherited from the parent (e.g. the Emacs daemon).
          (foreign (lset-difference
@@ -113,6 +127,7 @@ right after the header."
      "    echo \"" command ": no secret $1 ($2) in KeePassXC - database locked?\" >&2; return 0; }\n"
      "  export \"$1=$v\"\n"
      "}\n"
+     (if share? (string-append "if [ \"${SEM_SECRETS_FROM:-}\" != " name " ]; then\n") "")
      (string-concatenate
       (map (match-lambda
              ((var . vault)
@@ -125,7 +140,19 @@ right after the header."
                "v=$($lookup " (shell-quote (string-append "/" vault)) " 2>/dev/null) && "
                "export " var "=\"$(printf %s \"$v\" | \"$real\" obscure -)\"\n")))
            rclone))
+     (if share? "fi\nunset SEM_SECRETS_FROM\n" "")
      "unset v\n"
+     (if share?
+         (string-append
+          "if [ \"${1:-}\" = --sem-secrets-env ]; then\n"
+          "  for n in " (string-join vars " ") "; do\n"
+          "    eval \"v=\\${$n-}\"\n"
+          "    [ -n \"$v\" ] && printf '%s=%s\\000' \"$n\" \"$v\"\n"
+          "  done\n"
+          "  printf 'SEM_SECRETS_FROM=%s\\000' " name "\n"
+          "  exit 0\n"
+          "fi\n")
+         "")
      "exec \"$real\" \"$@\"\n")))
 
 ;;; ----------------------------------------------------------------- git

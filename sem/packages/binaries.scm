@@ -243,6 +243,28 @@ release.")
     (description "Prebuilt static ty binary from the upstream release.")
     (license license:expat)))
 
+(define-public pyrefly-bin
+  ;; Python type checker and language server; Emacs (eglot) runs
+  ;; `pyrefly lsp'.
+  (package
+    (name "pyrefly-bin")
+    (version "1.5.3")
+    (source
+     (origin
+       (method url-fetch)
+       (uri (github-release-uri "pyrefly-org/pyrefly" version
+                                "pyrefly-linux-x86_64-musl.tar.gz"))
+       (sha256
+        (base32 "1jd0q6wgwn4pjyv5hf032f052x435vabdyqk2ikqrnrx0nw94abh"))))
+    (build-system copy-build-system)
+    (arguments (static-binary-arguments '(("pyrefly" "bin/"))))
+    (properties '((upstream-name . "pyrefly")))
+    (supported-systems '("x86_64-linux"))
+    (home-page "https://pyrefly.org")
+    (synopsis "Pyrefly (musl static build from GitHub Releases)")
+    (description "Prebuilt static pyrefly binary from the upstream release.")
+    (license license:expat)))
+
 (define-public open-code-review-bin
   ;; Emacs Desktop (C-c g r) runs `ocr review'.  The npm package
   ;; @alibaba-group/open-code-review only wraps this static Go binary, so
