@@ -58,6 +58,85 @@
   (setq auto-revert-buffer-list-filter
         #'magit-auto-revert-repository-buffer-p))
 
+;; Status sections without diffs for large changes.  Magit inserts and
+;; washes the whole diff of every changed file even while the file
+;; sections are collapsed, so a few hundred changed files make each
+;; refresh (and every stage or unstage) take tens of seconds.
+(defvar magit-buffer-diff-files)
+(declare-function magit-bare-repo-p "magit-git" (&optional noerror))
+(declare-function magit-git-items "magit-git" (&rest args))
+(declare-function magit-insert-staged-changes "magit-diff" ())
+(declare-function magit-insert-unstaged-changes "magit-diff" ())
+(declare-function magit-add-section-hook "magit-section"
+                  (hook function &optional at append local))
+(declare-function magit-insert-heading "magit-section" (&rest args))
+;; Called by the expansion of `magit-insert-section'.
+(declare-function magit-insert-section--create "magit-section"
+                  (class value hide &rest args))
+(declare-function magit-insert-section--finish "magit-section" (obj))
+
+(defun my-desktop-magit--changed-files (cached)
+  "Return (STATUS . FILE) pairs of the worktree or, if CACHED, the index."
+  (let ((items (magit-git-items "diff" (and cached "--cached")
+                                "--name-status" "--no-renames" "-z"
+                                "--" magit-buffer-diff-files))
+        files)
+    (while items
+      (push (cons (pop items) (pop items)) files))
+    (nreverse files)))
+
+(defun my-desktop-magit--file-list-section (type heading files)
+  "Insert a TYPE section titled HEADING listing FILES without diffs.
+FILES are (STATUS . FILE) pairs.  Each file is a `file' section, so
+Magit's stage, unstage, discard and visit commands act on it."
+  (magit-insert-section ((eval type))
+    (magit-insert-heading
+      (format "%s, no diffs (%d)" heading (length files)))
+    (dolist (entry files)
+      (let ((file (cdr entry)))
+        (magit-insert-section (file file)
+          (magit-insert-heading
+            (propertize (format "%-11s%s"
+                                (pcase (car entry)
+                                  ("A" "new file") ("D" "deleted")
+                                  ("T" "typechange") ("U" "unmerged")
+                                  (_ "modified"))
+                                file)
+                        'font-lock-face 'magit-diff-file-heading)))))
+    (insert "\n")))
+
+(defun my-desktop-magit--too-many-p (files)
+  "Return non-nil when FILES exceed `my-desktop-magit-max-listed-files'."
+  (and my-desktop-magit-max-listed-files
+       (> (length files) my-desktop-magit-max-listed-files)))
+
+(defun my-desktop-magit-insert-unstaged-changes ()
+  "Insert unstaged changes; only file names when there are many."
+  (let ((files (my-desktop-magit--changed-files nil)))
+    (if (my-desktop-magit--too-many-p files)
+        (my-desktop-magit--file-list-section 'unstaged "Unstaged changes"
+                                             files)
+      (magit-insert-unstaged-changes))))
+
+(defun my-desktop-magit-insert-staged-changes ()
+  "Insert staged changes; only file names when there are many."
+  ;; Like `magit-insert-staged-changes': a bare repository has no index
+  ;; worth showing.
+  (unless (magit-bare-repo-p)
+    (let ((files (my-desktop-magit--changed-files t)))
+      (if (my-desktop-magit--too-many-p files)
+          (my-desktop-magit--file-list-section 'staged "Staged changes"
+                                               files)
+        (magit-insert-staged-changes)))))
+
+(with-eval-after-load 'magit-status
+  (magit-add-section-hook 'magit-status-sections-hook
+                          #'my-desktop-magit-insert-unstaged-changes
+                          #'magit-insert-unstaged-changes 'replace)
+  (magit-add-section-hook 'magit-status-sections-hook
+                          #'my-desktop-magit-insert-staged-changes
+                          #'magit-insert-staged-changes 'replace))
+
 ;;; Commit safety
 
 (defvar git-commit-mode)

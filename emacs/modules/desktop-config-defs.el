@@ -330,6 +330,16 @@ limit."
   :type '(choice natnum (const nil))
   :group 'my-desktop)
 
+(defcustom my-desktop-magit-max-listed-files 200
+  "Most changed files for which Magit's status buffer shows diffs.
+With more files, the Staged and Unstaged sections list only file
+names and statuses: building and washing the diff of hundreds of
+files blocks Emacs for many seconds.  Files can still be staged,
+unstaged, discarded and visited; hunks are not shown.  Nil always
+shows diffs."
+  :type '(choice natnum (const nil))
+  :group 'my-desktop)
+
 (defcustom my-desktop-difftastic-executable "difft"
   "Difftastic executable used by the C-c g diff commands.
 A command name looked up in `exec-path', or an absolute path."
