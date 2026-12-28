@@ -91,6 +91,9 @@
       "emacs-transmission" "emacs-treemacs" "emacs-treemacs-extra"
       "emacs-vertico" "emacs-yaml-mode" "emacs-yaml-pro"
       "emacs-yasnippet" "wl-clipboard" "wtype" "mpv"
+      ;; markdown-modern renders through the markdown and markdown-inline
+      ;; tree-sitter grammars (both are in this package)
+      "tree-sitter-markdown"
       ;; dirvish previews: video thumbnails, media info, images, PDF pages
       "ffmpegthumbnailer" "mediainfo" "imagemagick" "vips" "poppler"))
    (list emacs-dashboard-next emacs-sem-secrets emacs-bluesky emacs-browser-gt emacs-dired-gitignore

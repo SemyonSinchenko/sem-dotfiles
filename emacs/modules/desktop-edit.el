@@ -31,6 +31,14 @@
 
 ;; --- Markdown / YAML / TOML (as in modules/lang-prog.el) -----------
 
+;; Guix ships the inline grammar as libtree-sitter-markdown_inline.so
+;; (underscore), while treesit derives libtree-sitter-markdown-inline
+;; from the language name; without this the grammar is "missing".
+(with-eval-after-load 'treesit
+  (add-to-list 'treesit-load-name-override-list
+               '(markdown-inline "libtree-sitter-markdown_inline"
+                                 "tree_sitter_markdown_inline")))
+
 (use-package markdown-modern
   :vc (:url "https://github.com/rjprins/markdown-modern"
        :lisp-dir "lisp"
