@@ -79,7 +79,7 @@
   ;; desktop-init.el + modules/desktop-*.el
   (append
    (specifications->packages
-    '("emacs-ace-window" "emacs-agent-shell" "emacs-apheleia"
+    '("emacs-ace-window" "emacs-apheleia"
       "emacs-catppuccin-theme" "emacs-consult" "emacs-csv-mode"
       "emacs-difftastic" "emacs-dired-rsync"
       "emacs-dirvish" "emacs-elfeed" "emacs-elfeed-org"
@@ -96,7 +96,10 @@
       "tree-sitter-markdown"
       ;; dirvish previews: video thumbnails, media info, images, PDF pages
       "ffmpegthumbnailer" "mediainfo" "imagemagick" "vips" "poppler"))
-   (list emacs-dashboard-next emacs-sem-secrets emacs-bluesky emacs-browser-gt emacs-dired-gitignore
+   (list emacs-dashboard-next emacs-sem-secrets
+         ;; agent-shell (and its acp, shell-maker) at the upstream release
+         emacs-agent-shell-latest
+         emacs-bluesky emacs-browser-gt emacs-dired-gitignore
          emacs-ghostel emacs-lexicon-org emacs-listen
          emacs-markdown-modern emacs-pomm emacs-rainbow-csv
          emacs-reddigg emacs-dbx emacs-org-roam-lbug

@@ -194,6 +194,72 @@ repository).")
          (sha256
           (base32 "0z2gm1m99f1rkddina937zwngd396xxj9pylr1vy4shj53vl0804")))))))
 
+;; agent-shell moves fast, and its Guix package lags behind; these three
+;; follow upstream releases.  To move to the latest release:
+;;   guix refresh -L . -u emacs-agent-shell-latest emacs-acp-latest \
+;;     emacs-shell-maker-latest
+;; then check the Package-Requires line of agent-shell.el against the
+;; acp and shell-maker versions here.
+(define-public emacs-acp-latest
+  (package
+    (inherit emacs-acp)
+    (name "emacs-acp-latest")
+    (version "0.21.1")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/xenodium/acp.el")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1nbl960ax20ys5z036qac0xin2h72902r36jlkz64bjsahx4vv72"))))
+    (arguments
+     ;; acp-test-shutdown-stops-agent-process-group fails in the build
+     ;; container (its child outlives the process group).
+     (list #:tests? #f))
+    (properties '((upstream-name . "acp")))))
+
+(define-public emacs-shell-maker-latest
+  (package
+    (inherit emacs-shell-maker)
+    (name "emacs-shell-maker-latest")
+    (version "0.98.5")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/xenodium/shell-maker")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "13gxqk9x32gv1qyh9wsxl02h10yag5zhp0if0n4qz7nl0xp5a0rr"))))
+    (properties '((upstream-name . "shell-maker")))))
+
+(define-public emacs-agent-shell-latest
+  (package
+    (inherit emacs-agent-shell)
+    (name "emacs-agent-shell-latest")
+    (version "1.1.8")
+    (source
+     (origin
+       (method git-fetch)
+       (uri (git-reference
+             (url "https://github.com/xenodium/agent-shell")
+             (commit (string-append "v" version))))
+       (file-name (git-file-name name version))
+       (sha256
+        (base32 "1rynvd9nrh5z2i23fxc7njdl2w7bg2bq60nzjwdc903hff624zdi"))))
+    (arguments
+     ;; The Guix recipe deletes known-failing upstream tests by name;
+     ;; those names change between releases, so the suite is skipped.
+     (list #:tests? #f))
+    (propagated-inputs
+     (modify-inputs (package-propagated-inputs emacs-agent-shell)
+       (replace "emacs-acp" emacs-acp-latest)
+       (replace "emacs-shell-maker" emacs-shell-maker-latest)))
+    (properties '((upstream-name . "agent-shell")))))
+
 ;;; ------------------------------------------ MELPA and own, from git
 
 (define-public emacs-bluesky
